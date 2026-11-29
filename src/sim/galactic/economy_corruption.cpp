@@ -396,7 +396,7 @@ void GalacticSession::Impl::execute_black_market(const GameCommand& command,
     // WST-113: the human player's own menu opened, or the item that player bought.
     const AbilityStoryNotice story{prepare ? AbilityStoryNotice::Kind::black_market_opened : AbilityStoryNotice::Kind::black_market_bought,
         actor->owner, prepare ? prepare->planet : find(staged.menus, identity, [](const auto& m) { return m.buyer; })->planet,
-        prepare ? 0 : static_cast<std::uint64_t>(event.value)};
+        prepare ? 0 : static_cast<std::uint64_t>(event.value), {}};
     economy_corruption = std::move(staged);
     dirty[static_cast<std::size_t>(StateSection::economy_corruption)] = true;
     events.push_back(event);

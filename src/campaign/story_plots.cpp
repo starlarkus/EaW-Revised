@@ -191,6 +191,29 @@ core::Result<std::map<std::string, std::string>> load_speech_event_names(const v
     return core::Result<std::map<std::string, std::string>>::success(std::move(names));
 }
 
+StoryMissions load_story_missions(const vfs::Vfs& files, const std::span<const story::SubPlotDef> subplots,
+    const std::span<const std::string> named) {
+    StoryMissions out;
+    const auto load = [&](const std::string& written) {
+        const auto file = trimmed(written);
+        const auto key = story::upper(file);
+        if (file.empty() || out.plots.contains(key)) return;
+        StoryPlots mission;
+        if (auto loaded = load_story_plot(files, 0, file, mission); !loaded) {
+            out.notes.push_back(file + ": story mission not loaded (" + loaded.error().message + ")");
+            return;
+        }
+        for (auto& note : mission.notes) out.notes.push_back(file + ": " + note);
+        if (mission.subplots.empty()) out.notes.push_back(file + ": the story mission's plot loads no sub-plot");
+        out.plots.emplace(key, std::move(mission.subplots));
+    };
+    for (const auto& subplot : subplots)
+        for (const auto& event : subplot.events)
+            if (event.reward_type == "LINK_TACTICAL" && !event.reward_params[6].empty()) load(event.reward_params[6].front());
+    for (const auto& file : named) load(file);
+    return out;
+}
+
 core::Result<StoryPlots> load_story_plots(const vfs::Vfs& files, const data::galactic::GalacticData& data, const CampaignSetupPlan& plan) {
     StoryPlots out;
     const auto* campaign = data.campaign(plan.campaign_name());

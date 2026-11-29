@@ -433,17 +433,22 @@ void land_battle_seam() {
     expect(st::known_event_type("STORY_LAND_TACTICAL") && !st::known_event_type("STORY_POLITICAL_CONTROL")
         && !st::known_event_type("STORY_BASE_DESTROYED") && !st::known_event_type("Story_Trigger"), "WST-04/08 name table is exact and omits the dropped names");
     auto link = make("LINK", "STORY_TECH_LEVEL", {"1"}); link.reward_type = "LINK_TACTICAL"; link.reward_params[0] = {"Naboo"};
+    auto map = make("MAP", "STORY_TECH_LEVEL", {"1"}); map.reward_type = "SET_TACTICAL_MAP"; map.reward_params[0] = {"Naboo"};
     auto e = engine({sub("S.xml", 1, {make("LAND", "STORY_LAND_TACTICAL", {"x.xml"}), make("ENTER", "STORY_SELECT_PLANET", {"Naboo"}), link,
-        make("MYSTERY", "STORY_TRIGGER")})});
+        map, make("MYSTERY", "STORY_TRIGGER")})});
     int refusals{}, pending{};
     for (const auto& row : e.unavailable()) {
         if (row.reason == st::land_battle_refusal) ++refusals; else if (row.reason.find("no evaluator") != std::string::npos) ++pending;
     }
-    expect(refusals == 2 && pending == 1, "the land event and the LINK_TACTICAL reward are refused, STORY_SELECT_PLANET waits for its evaluator");
+    expect(refusals == 2 && pending == 1, "the land event and the SET_TACTICAL_MAP reward are refused, STORY_SELECT_PLANET waits for its evaluator");
     take(e.notify(1, tech(1)));
     const auto records = e.take_triggered();
-    expect(records.size() == 1 && records[0].reward_type == "LINK_TACTICAL" && records[0].refusal == st::land_battle_refusal,
-        "a triggered LINK_TACTICAL carries the refusal and must not run");
+    const auto record_of = [&](std::string_view type) {
+        return std::find_if(records.begin(), records.end(), [&](const auto& row) { return row.reward_type == type; });
+    };
+    expect(records.size() == 2 && record_of("LINK_TACTICAL") != records.end() && record_of("LINK_TACTICAL")->refusal.empty()
+            && record_of("SET_TACTICAL_MAP") != records.end() && record_of("SET_TACTICAL_MAP")->refusal == st::land_battle_refusal,
+        "WST-44/116: a triggered LINK_TACTICAL goes to the session; SET_TACTICAL_MAP carries the refusal");
     st::TacticalNotice tactical; tactical.kind = st::Tactical::land_started;
     take(e.notify(1, tactical));
     expect(!e.triggered("S.xml", "LAND"), "land events never fire");
@@ -1250,6 +1255,26 @@ void text_and_corruption_events() {
     expect(f.triggered("S.xml", "ODD") && !f.triggered("S.xml", "NOWHERE"), "and fires for it; an empty planet list never fires");
     corrupt("Kuat", "CORRUPTION_PIRACY", st::Corruption::complete);
     expect(f.triggered("S.xml", "DONE"), "a corruption mission's completion uses the same test");
+}
+
+// WST-115/103/62: STORY_VICTORY fires for its own faction only; a forced trigger fires an event whatever its prerequisites and
+// runs its dependants; set_flag writes the flag table. Together they are a skipped mission's winning path (WST-116).
+void victory_and_forced_triggers() {
+    st::Config config;
+    config.factions = {{"UNDERWORLD", 1}, {"EMPIRE", 2}};
+    auto e = engine({sub("M.xml", 1, {make("LUA_WIN", "STORY_AI_NOTIFICATION"), trig("WIN", {{"LUA_WIN"}}, "VICTORY", {"Underworld"}),
+        trig("FLAG", {{"WIN"}}, "SET_FLAG", {"Mission_Win"}, {"1"}), make("VIC_U", "STORY_VICTORY", {"underworld"}),
+        make("VIC_E", "STORY_VICTORY", {"Empire"}), make("VIC_X", "STORY_VICTORY", {"Nobody"})})}, config);
+    for (const auto& row : e.unavailable()) expect(row.what != "STORY_VICTORY", "WST-115 STORY_VICTORY has an evaluator");
+    expect(take(e.force_trigger("M.xml", "WIN")) && e.triggered("M.xml", "WIN") && e.flag("Mission_Win") == std::optional<std::int64_t>(1),
+        "WST-103 a forced trigger ignores the prerequisites and runs the dependants (the win flag is set)");
+    st::BattleNotice won; won.kind = st::Battle::victory; won.faction = "UNDERWORLD";
+    take(e.notify(std::nullopt, won));
+    expect(e.triggered("M.xml", "VIC_U") && !e.triggered("M.xml", "VIC_E") && !e.triggered("M.xml", "VIC_X"),
+        "WST-115 the winner's STORY_VICTORY fires (case-insensitive), another faction's and an unknown faction's do not");
+    e.set_flag("other", 5);
+    expect(e.flag("OTHER") == std::optional<std::int64_t>(5), "WST-62 set_flag writes the table under the upper-cased name");
+    expect(!e.force_trigger("M.xml", "NOPE"), "an unknown event cannot be forced");
 }
 
 // The session: SPEECH and MULTIMEDIA queue story lines, the StorySpeechDone order finishes the front one at the agreed tick, and
@@ -2113,7 +2138,7 @@ int case_galactic_story_engine_tests(int argc, char** argv) {
         loader(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
         campaign_story_routes(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
         battle_events(); battle_perpetual_and_classes(); conquest_events(); loss_events(); counters_save_and_digest(); counter_restart_after_lua_edit(); travel_events(); move_events(); hero_moves_per_arrival(); hero_defeat_events(); construct_events();
-        session(); counters_in_the_game_checkpoint(); speech_queue(); speech_in_the_session(); text_and_corruption_events(); holocron_goals(); forced_clicks(); story_pause_toggle(); story_hud_requests(); story_lock_release(); story_objectives(); story_goal_rewards(); click_every_control(); session_rewards(); published_story_fault();
+        session(); counters_in_the_game_checkpoint(); speech_queue(); speech_in_the_session(); text_and_corruption_events(); victory_and_forced_triggers(); holocron_goals(); forced_clicks(); story_pause_toggle(); story_hud_requests(); story_lock_release(); story_objectives(); story_goal_rewards(); click_every_control(); session_rewards(); published_story_fault();
     } catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
     return galactic_test::failures ? 1 : 0;
 }

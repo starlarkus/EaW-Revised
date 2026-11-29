@@ -93,6 +93,20 @@ to be an agreed tick. So the story keeps its own lines and the presentation repo
   finishes, cannot start or has no speech event; a viewer without audio reports each line at once, except while paused.
   The headless tool reports the front line at each sample boundary.
 
+## Story missions (WST-115, WST-116)
+
+- **Mission plots.** A campaign start loads every story mission its plots link to (`LINK_TACTICAL` parameter 7) and every
+  corruption mission's tactical plot (`campaign::load_story_missions`), by upper-cased file name, and hands them to the
+  session (`GameSession::set_story_missions`). The session keeps the configuration the galactic plots were installed with,
+  so a mission's engine uses the same faction, planet and speech tables.
+- **Land missions are played as won (WST-116, deviation).** A `LINK_TACTICAL` whose layer is not `SPACE`, and a human's land
+  corruption mission on the timed route (the world's ability story hook reports it), runs the mission's plot in a short-lived
+  engine: the flag table is copied in, every event whose reward is `VICTORY` for the attacker is forced
+  (`Engine::force_trigger`), `STORY_VICTORY` for the attacker is sent, and the flags come back to the galactic engine
+  (`Engine::set_flag`). Then `battle_end_closed` reaches the galactic plots. Only story state changes, so a replay does the
+  same.
+- **Space missions** are refused with their reason until the battle-side story runtime exists.
+
 ## Seams
 
 - **Land and tactical events and rewards** (`STORY_LAND_TACTICAL`, `STORY_TACTICAL_DESTROY`, `STORY_LAND_ON`, `STORY_DEPLOY`,

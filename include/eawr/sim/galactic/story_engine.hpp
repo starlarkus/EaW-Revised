@@ -259,6 +259,10 @@ public:
     // WST-56/26: Lua Activate / Suspend / Reset on a sub-plot and the event edits. A sub-plot or event that is not
     // loaded, or an index outside the parameter slots, is refused without changing anything.
     [[nodiscard]] core::Result<void> apply(const PlotCommand& command);
+    // WST-103: triggers one event as TRIGGER_EVENT does (a disabled event refuses: false). An unknown event is an error.
+    [[nodiscard]] core::Result<bool> force_trigger(std::string_view subplot, std::string_view event);
+    // WST-27/62: writes one entry of the flag table (the name is upper-cased), as SET_FLAG does without its events.
+    void set_flag(std::string_view name, std::int64_t value);
     [[nodiscard]] bool has_subplot(std::string_view name) const;
     [[nodiscard]] bool has_event(std::string_view subplot, std::string_view event) const;
     // True when any loaded sub-plot, in any state, holds an event of this exact type name (definition-wide: a plot that

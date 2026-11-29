@@ -369,6 +369,9 @@ public:
     // WST-113: the registered black-market item names in registration order (the item with ordinal N is names[N - 1]), for the
     // STORY_BUY_BLACK_MARKET notice; rebuilt on load like the identities, never saved.
     void set_story_market_items(std::vector<std::string> names);
+    // WST-44: the sub-plots of each story mission the campaign's plots link to, by upper-cased plot file name (LINK_TACTICAL
+    // parameter 7); rebuilt on load like the identities, never saved.
+    void set_story_missions(std::map<std::string, std::vector<sim::galactic::story::SubPlotDef>> plots);
     void set_technology_notice_handler(sim::galactic::GalacticSession::TechnologyNoticeHandler);
     // WGS-07/WGS-140: install the loaded plots before the first step (or before a checkpoint restore
     // fills the saved state). Fails when plots are already installed or the session has stepped.

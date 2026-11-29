@@ -64,6 +64,12 @@ public:
     std::map<galactic::TypeId, std::string> story_types; // WST-31: fleet contents by authored type name
     std::set<galactic::TypeId> story_heroes; // WST-31: the types that count as heroes for STORY_MOVE (named heroes)
     std::vector<std::string> story_market_items; // WST-113: black-market item names by registration ordinal (1-based)
+    // WST-44: the plots of the story missions the campaign's plots link to (LINK_TACTICAL parameter 7), by upper-cased plot
+    // file name, and the configuration the galactic plots were installed with (a mission's engine uses the same tables).
+    std::map<std::string, std::vector<galactic::story::SubPlotDef>> story_missions;
+    galactic::story::Config story_config;
+    core::Result<bool> skip_story_mission(galactic::story::Triggered& record); // WST-116
+    core::Result<void> play_story_mission_won(const std::string& attacker, const std::string& file); // WST-116
     std::vector<GameStoryNotice> story_notices; // current publication only, never saved/hashed
     core::Result<void> story_notice(GameStoryNotice notice);
     // GuiClick and CorruptionDialogOpened commands share the per-seat/tick bound; never saved or hashed.

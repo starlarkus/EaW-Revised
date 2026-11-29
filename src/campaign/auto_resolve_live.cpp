@@ -1042,8 +1042,16 @@ core::Result<void> install_live_conflict_adapters(GameSession& game, const vfs::
         else plots.value().notes.push_back("Data/XML/SpeechEvents.xml: speech table not loaded (" + speech.error().message
             + "); story speech never plays or completes (WST-108)");
     }
+    // WST-44: the plots of the story missions these plots link to, loaded now so a mission can start (or be skipped, WST-116).
+    std::vector<std::string> corruption_plots; // the corruption missions' tactical plots (WST-116 plays a land one as won)
+    if (const auto& host = game.galaxy().setup().ability_host)
+        for (const auto& location : host->corruption_planets)
+            for (const auto& slot : location.slots) if (!slot.script.empty()) corruption_plots.push_back(slot.script);
+    auto missions = load_story_missions(filesystem, plots.value().subplots, corruption_plots);
+    plots.value().notes.insert(plots.value().notes.end(), missions.notes.begin(), missions.notes.end());
     if (auto installed = game.install_story(std::move(story_config), std::move(plots.value().plots),
         std::move(plots.value().subplots), std::move(plots.value().notes)); !installed) return installed;
+    game.set_story_missions(std::move(missions.plots));
     // #683 part 2: the galaxy-changing rewards of those plots (WST-40/41/64) and their journal replayer.
     auto market_names = load_black_market_item_names(filesystem);
     if (!market_names) return core::Result<void>::failure(market_names.error());

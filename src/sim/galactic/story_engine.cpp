@@ -79,7 +79,7 @@ constexpr std::string_view known_rewards[] = {
     "SWITCH_SIDES", "SWITCH_CONTROL", "TRIGGER_AI", "SET_WEATHER", "INFORMATION", "ENABLE_EVENT", "DISABLE_EVENT"};
 
 enum class Kind : std::uint8_t { trigger, elapsed, flag, tech, click, open_corruption, ai_notification, speech_done, generic, black_market,
-    sabotage, corruption_changed, corruption_complete, corruption_failed, win, lose, conquer, conquer_count, destroy, destroy_base, defeat_hero,
+    sabotage, corruption_changed, corruption_complete, corruption_failed, victory, win, lose, conquer, conquer_count, destroy, destroy_base, defeat_hero,
     enter, move_hero, fleet_bounced, invasion_bounced, construct, construct_level, tactical, pending };
 
 Kind kind_of(std::string_view type) noexcept {
@@ -97,6 +97,7 @@ Kind kind_of(std::string_view type) noexcept {
     if (type == "STORY_CORRUPTION_CHANGED") return Kind::corruption_changed; // WST-112
     if (type == "STORY_CORRUPTION_TACTICAL_COMPLETE") return Kind::corruption_complete;
     if (type == "STORY_CORRUPTION_TACTICAL_FAILED") return Kind::corruption_failed;
+    if (type == "STORY_VICTORY") return Kind::victory; // WST-115
     if (type == "STORY_WIN_BATTLES") return Kind::win; // WST-35
     if (type == "STORY_LOSE_BATTLES") return Kind::lose;
     if (type == "STORY_CONQUER") return Kind::conquer; // WST-32
@@ -242,7 +243,8 @@ bool tactical_event_type(std::string_view type) noexcept {
         "STORY_CAPTURE_HERO", "STORY_DEFEAT_HERO", "STORY_GARRISON_UNIT", "STORY_ATTACK_HARDPOINT",
         "STORY_OBJECTIVE_TIMEOUT", "STORY_CHECK_DESTROYED"});
 }
-bool tactical_reward_type(std::string_view reward) noexcept { return one_of(reward, {"LINK_TACTICAL", "SET_TACTICAL_MAP"}); }
+// LINK_TACTICAL belongs to the session (WST-44, WST-116); SET_TACTICAL_MAP waits for land battles.
+bool tactical_reward_type(std::string_view reward) noexcept { return reward == "SET_TACTICAL_MAP"; }
 
 struct Engine::Impl {
     Config config;
@@ -371,6 +373,7 @@ struct Engine::Impl {
     core::Result<void> dispatch_click(std::optional<Player> player, std::string_view component, Kind kind = Kind::click);
     core::Result<void> dispatch_ai_notification(std::optional<Player> player, const TextNotice& notice);
     core::Result<void> dispatch_corruption(std::optional<Player> player, const CorruptionNotice& notice, Kind kind);
+    core::Result<void> dispatch_victory(std::optional<Player> player, const BattleNotice& notice);
     // WST-32/34/35: `step(s, e)` decides whether one eligible event of the kind fires for the notice (and counts it).
     template <class Step> core::Result<void> dispatch_counting(std::optional<Player> player, Kind kind, Step&& step);
     core::Result<void> dispatch_battle(std::optional<Player> player, const BattleNotice& notice);
@@ -674,6 +677,25 @@ core::Result<void> Engine::Impl::dispatch_corruption(std::optional<Player> playe
     return ok();
 }
 
+// WST-115: STORY_VICTORY (Event_Param1 a faction) fires when that faction wins its mode's battle or game. A faction the
+// story's faction table does not hold never fires.
+core::Result<void> Engine::Impl::dispatch_victory(std::optional<Player> player, const BattleNotice& notice) {
+    const auto winner = upper(notice.faction);
+    if (winner.empty()) return ok();
+    for (const auto s : subplot_walk) {
+        if (!state.subplots[s].active || (player && defs[s].owner != *player)) continue; // WST-14
+        for (const auto e : event_walk[s]) {
+            if (index[s][e].kind != Kind::victory || !eligible(s, e)) continue;
+            const auto& named = defs[s].events[e].params[0];
+            if (named.empty()) continue;
+            const auto wanted = upper(named.front());
+            if (wanted != winner || (!config.factions.empty() && !config.factions.contains(wanted))) continue;
+            if (auto done = trigger(s, e, false, 0); !done) return done;
+        }
+    }
+    return ok();
+}
+
 template <class Step>
 core::Result<void> Engine::Impl::dispatch_counting(std::optional<Player> player, Kind kind, Step&& step) {
     for (const auto s : subplot_walk) {
@@ -692,7 +714,8 @@ core::Result<void> Engine::Impl::dispatch_counting(std::optional<Player> player,
 // (Event_Param3: a content kind plus ship classes) needs per-side ship classes that the session does not supply yet:
 // an event that lists classes is refused with a diagnostic and never matches (never a wrong match).
 core::Result<void> Engine::Impl::dispatch_battle(std::optional<Player> player, const BattleNotice& notice) {
-    if (notice.kind != Battle::won && notice.kind != Battle::lost) return ok(); // retreat, victory and mission-lost wait for part 2
+    if (notice.kind == Battle::victory) return dispatch_victory(player, notice);
+    if (notice.kind != Battle::won && notice.kind != Battle::lost) return ok(); // retreat and mission-lost wait for part 2
     return dispatch_counting(player, notice.kind == Battle::won ? Kind::win : Kind::lose, [&](std::size_t s, std::size_t e) {
         const auto& p = defs[s].events[e].params;
         if (!domain_matches(domain_of(p[1]), notice.base)) return false;
@@ -935,7 +958,7 @@ core::Result<Engine> Engine::create(Config config, std::vector<PlotRecord> plots
                     "evaluated, but the session emits no refused-invasion notice yet: the event cannot fire"});
             else if (index.kind == Kind::pending)
                 impl->unavailable.push_back({defs[s].owner, defs[s].name, def.name, def.type,
-                    "no evaluator yet (the story engine evaluates STORY_TRIGGER, STORY_ELAPSED, STORY_FLAG, STORY_TECH_LEVEL, STORY_CLICK_GUI, STORY_OPEN_CORRUPTION, STORY_AI_NOTIFICATION, STORY_SPEECH_DONE, STORY_GENERIC, STORY_BUY_BLACK_MARKET, STORY_GALACTIC_SABOTAGE, STORY_CORRUPTION_CHANGED, STORY_CORRUPTION_TACTICAL_COMPLETE, STORY_CORRUPTION_TACTICAL_FAILED, STORY_WIN_BATTLES, STORY_LOSE_BATTLES, STORY_CONQUER, STORY_CONQUER_COUNT, STORY_DESTROY, STORY_DESTROY_BASE, STORY_DEFEAT_HERO, STORY_ENTER, STORY_MOVE, STORY_FLEET_BOUNCED, STORY_INVASION_BOUNCED, STORY_CONSTRUCT and STORY_CONSTRUCT_LEVEL)"});
+                    "no evaluator yet (the story engine evaluates STORY_TRIGGER, STORY_ELAPSED, STORY_FLAG, STORY_TECH_LEVEL, STORY_CLICK_GUI, STORY_OPEN_CORRUPTION, STORY_AI_NOTIFICATION, STORY_SPEECH_DONE, STORY_GENERIC, STORY_BUY_BLACK_MARKET, STORY_GALACTIC_SABOTAGE, STORY_CORRUPTION_CHANGED, STORY_CORRUPTION_TACTICAL_COMPLETE, STORY_CORRUPTION_TACTICAL_FAILED, STORY_VICTORY, STORY_WIN_BATTLES, STORY_LOSE_BATTLES, STORY_CONQUER, STORY_CONQUER_COUNT, STORY_DESTROY, STORY_DESTROY_BASE, STORY_DEFEAT_HERO, STORY_ENTER, STORY_MOVE, STORY_FLEET_BOUNCED, STORY_INVASION_BOUNCED, STORY_CONSTRUCT and STORY_CONSTRUCT_LEVEL)"});
             if (tactical_reward_type(def.reward_type))
                 impl->unavailable.push_back({defs[s].owner, defs[s].name, def.name, def.reward_type, std::string(land_battle_refusal)});
             else if (!def.reward_type.empty() && std::find(std::begin(known_rewards), std::end(known_rewards), def.reward_type) == std::end(known_rewards))
@@ -1033,6 +1056,20 @@ std::optional<SpeechLine> Engine::finish_speech(const std::uint64_t line) {
     return finished;
 }
 const SpeechQueue& Engine::speech() const noexcept { return impl_->state.speech; }
+// WST-103: the trigger TRIGGER_EVENT makes, for one event of one sub-plot: refused only when the event is disabled.
+core::Result<bool> Engine::force_trigger(const std::string_view subplot, const std::string_view event) {
+    const auto s = impl_->find_subplot(subplot);
+    const auto e = s ? impl_->find_event(*s, event) : std::nullopt;
+    if (!e) return core::Result<bool>::failure(problem("no event " + std::string(event) + " in " + std::string(subplot)));
+    if (impl_->state.subplots[*s].events[*e].disabled) return core::Result<bool>::success(false);
+    if (auto done = impl_->trigger(*s, *e, true, 0); !done) return core::Result<bool>::failure(done.error());
+    return core::Result<bool>::success(true);
+}
+// WST-27/62: one flag table serves every story; a story mission's engine reads it at its start and hands it back at its end.
+void Engine::set_flag(const std::string_view name, const std::int64_t value) {
+    impl_->state.flags[upper(name)] = value;
+    impl_->touch();
+}
 std::vector<Triggered> Engine::take_triggered() { return std::exchange(impl_->queue, {}); }
 std::vector<ScriptCall> Engine::take_script_calls() { return std::exchange(impl_->script_calls, {}); }
 const State& Engine::state() const noexcept { return impl_->state; }

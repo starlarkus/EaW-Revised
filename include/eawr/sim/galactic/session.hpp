@@ -381,12 +381,15 @@ public:
     // WST-113: the story moments of the black market and sabotage, in command order: a human player's black-market or
     // sabotage menu opened (a successful preparation), a human player's purchase (`subject` = the item's 1-based registration
     // ordinal), and a structure sabotaged by any player (`subject` = its type), told after the removal and before the payment.
+    // WST-116: a human's land corruption mission (`plot` its mission plot) that takes the timed route is played as won.
     struct AbilityStoryNotice {
-        enum class Kind : std::uint8_t { black_market_opened, black_market_bought, sabotage_opened, structure_sabotaged };
+        enum class Kind : std::uint8_t { black_market_opened, black_market_bought, sabotage_opened, structure_sabotaged,
+            land_mission_skipped };
         Kind kind{};
         PlayerId player{};
         PlanetId planet{};
         std::uint64_t subject{};
+        std::string plot;
     };
     using AbilityStoryHandler = std::function<core::Result<void>(const AbilityStoryNotice&)>;
     void set_ability_story_handler(AbilityStoryHandler);

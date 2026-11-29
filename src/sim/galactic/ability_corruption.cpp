@@ -808,6 +808,13 @@ void GalacticSession::Impl::execute_corruption(const GameCommand& command, const
         if (!started) { failed = true; return; }
         if (!started.value()) { touch_abilities(); return reject(); }
         ++usage->uses[static_cast<std::size_t>(choice.type)];
+        // WST-116: a human's land mission on the timed route (WGCH-198) is played as won for its story.
+        const auto* buyer = economy_corruption ? find(economy_corruption->players, actor.owner, [](const auto& r) { return r.player; }) : nullptr;
+        if (ability_story_handler && choice.mode == 1 && !choice.map.empty() && !choice.script.empty() && buyer && buyer->human
+            && !setup.ability_host->multiplayer && !setup.ability_host->fast_corruption) {
+            AbilityStoryNotice skipped{AbilityStoryNotice::Kind::land_mission_skipped, actor.owner, prepared.planet, 0, choice.script};
+            if (auto told = ability_story_handler(skipped); !told) { failed = true; return; }
+        }
     }
     if (auto consumed = ability_consumption_handler(*defeat); !consumed) { failed = true; return; }
     auto* retained = find(ability_host->preparations, actor.id, [](const auto& r) { return r.actor; }); retained->open = false;

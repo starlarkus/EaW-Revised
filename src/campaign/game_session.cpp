@@ -247,6 +247,11 @@ core::Result<void> GameSession::Impl::apply_story_rewards(const unsigned depth) 
                     if (!spoken) { finish_locks(); return core::Result<void>::failure(spoken.error()); }
                     declined = !spoken.value();
                 }
+                else if (record.reward_type == "LINK_TACTICAL" && galactic::story::upper(trimmed_token(record, 1)) != "SPACE") {
+                    auto skipped = skip_story_mission(record); // WST-116: story state only, in a replay too
+                    if (!skipped) { finish_locks(); return core::Result<void>::failure(skipped.error()); }
+                    declined = !skipped.value();
+                }
                 else if (replaying) record.outcome = "replayed from the native journal";
                 else if (record.reward_type == "LOAD_CAMPAIGN") declined = !campaign_switch_request(record); // WST-95: the host acts on it
                 else if (record.reward_type == "SCREEN_TEXT") declined = !story_text_request(record); // WST-48: the HUD shows the line
@@ -469,6 +474,55 @@ core::Result<bool> GameSession::Impl::story_speech_request(galactic::story::Trig
     if (const auto movie = trimmed_token(record, 8); multimedia && !movie.empty())
         note("MULTIMEDIA: the command-bar movie (parameter 9) has no presenter yet; " + movie + " is not shown");
     record.outcome = "applied";
+    return core::Result<bool>::success(true);
+}
+
+// WST-116 (the remake's land deviation): a land mission, which the remake cannot fight yet, is played as won by its attacker.
+// The mission's plot runs only its winning path: its events whose reward is VICTORY for the attacker trigger as TRIGGER_EVENT
+// makes them, then STORY_VICTORY for the attacker is sent (WST-115). The flags the plot sets go back to the one table every
+// story shares (WST-62); its other rewards are dropped. Then the battle-end screen closes (WST-114). Story state only, so a
+// replay plays it too.
+core::Result<void> GameSession::Impl::play_story_mission_won(const std::string& attacker, const std::string& file) {
+    namespace st = galactic::story;
+    using R = core::Result<void>;
+    const auto note = [&](std::string text) { if (story_reported.insert(text).second) story_notes.push_back(std::move(text)); };
+    const auto plots = file.empty() ? story_missions.end() : story_missions.find(st::upper(file));
+    if (plots != story_missions.end() && !plots->second.empty()) {
+        st::Player owner{};
+        if (const auto at = story_config.factions.find(st::upper(attacker)); at != story_config.factions.end()) owner = at->second;
+        for (const auto& seat : world().snapshot()->seats())
+            if (seat.kind == galactic::SeatKind::human && seat.active) { owner = seat.player; break; } // loaded for the local player
+        auto subplots = plots->second;
+        for (auto& sub : subplots) sub.owner = owner;
+        auto created = st::Engine::create(story_config, {{owner, file}}, std::move(subplots));
+        if (!created) return R::failure(created.error());
+        auto& mission = created.value();
+        for (const auto& [name, value] : story_engine->state().flags) mission.set_flag(name, value);
+        const auto winner = st::upper(attacker);
+        for (const auto& sub : mission.definitions())
+            for (const auto& event : sub.events)
+                if (event.reward_type == "VICTORY" && !event.reward_params[0].empty() && st::upper(event.reward_params[0].front()) == winner)
+                    if (auto done = mission.force_trigger(sub.name, event.name); !done) return R::failure(done.error());
+        st::BattleNotice won; won.kind = st::Battle::victory; won.faction = attacker;
+        if (auto told = mission.notify(std::nullopt, won); !told) return told;
+        for (const auto& [name, value] : mission.state().flags)
+            if (story_engine->flag(name) != std::optional<std::int64_t>(value)) story_engine->set_flag(name, value);
+    } else {
+        note("story mission " + file + " has no loaded plot; it is played as won without the flags it would set");
+    }
+    note("land story missions are played as won by their attacker until land battles exist (WST-116)");
+    return story_notice({std::nullopt, st::TextNotice{st::Text::generic, "battle_end_closed", std::nullopt}});
+}
+
+// WST-44, WST-116: a LINK_TACTICAL to a land mission.
+core::Result<bool> GameSession::Impl::skip_story_mission(galactic::story::Triggered& record) {
+    const auto attacker = trimmed_token(record, 2);
+    if (attacker.empty()) {
+        record.outcome = "refused: LINK_TACTICAL needs the attacking faction as parameter 3";
+        return core::Result<bool>::success(false);
+    }
+    if (auto played = play_story_mission_won(attacker, trimmed_token(record, 6)); !played) return core::Result<bool>::failure(played.error());
+    record.outcome = "applied: the land mission is played as won by " + attacker + " (WST-116)";
     return core::Result<bool>::success(true);
 }
 
@@ -1344,6 +1398,9 @@ void GameSession::set_story_identities(std::map<galactic::PlanetId, std::string>
     impl_->story_types = std::move(types); impl_->story_heroes = std::move(heroes);
 }
 void GameSession::set_story_market_items(std::vector<std::string> names) { impl_->story_market_items = std::move(names); }
+void GameSession::set_story_missions(std::map<std::string, std::vector<galactic::story::SubPlotDef>> plots) {
+    impl_->story_missions = std::move(plots);
+}
 std::vector<GameStoryNotice> GameTick::observer_story_notices(galactic::PlayerId player) const {
     std::vector<GameStoryNotice> notices;
     if (!player) return notices;
@@ -1715,6 +1772,7 @@ core::Result<void> GameSession::install_story(galactic::story::Config config, st
     if (impl_->failure || impl_->story_engine || impl_->tick != 0)
         return fail<void>("install the story plots once, before the first step");
     if (subplots.empty()) return core::Result<void>::success(); // no plot, no engine: hashes stay as without a story
+    impl_->story_config = config; // WST-44: a story mission's engine uses the same tables
     auto engine = galactic::story::Engine::create(config, std::move(plots), std::move(subplots));
     if (!engine) return core::Result<void>::failure(engine.error());
     impl_->story_engine.emplace(std::move(engine).value());
@@ -1805,6 +1863,10 @@ core::Result<void> GameSession::install_story(galactic::story::Config config, st
                 if (type == owner->story_types.end()) return core::Result<void>::success();
                 notice = {galactic::story::Text::sabotage, type->second, std::nullopt};
                 break;
+            }
+            case Kind::land_mission_skipped: { // WST-116
+                const auto faction = owner->story_factions.find(moment.player);
+                return owner->play_story_mission_won(faction == owner->story_factions.end() ? std::string{} : faction->second, moment.plot);
             }
             }
             return owner->story_notice({std::nullopt, std::move(notice), 0, 0, moment.planet});

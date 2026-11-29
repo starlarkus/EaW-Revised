@@ -373,6 +373,25 @@ Cases: GNO-C1, the string events and every corruption keyword path, including th
 list (`text_and_corruption_events`). GNO-C2, a human saboteur's menu and a sabotaged structure in a game session
 (`story_moments` in the sabotage tests).
 
+## Story missions
+
+Source: **retail build** (the 64-bit executable, static read, 2026-11-28, MIS-E01..E02).
+
+| ID | Rule and conditions | Source |
+|---|---|---|
+| WST-115 | **`STORY_VICTORY`** (`Event_Param1` a faction, looked up when the plot loads; an unknown faction never fires) fires when that faction's player wins the battle or game of the story's mode. The mode tells its story the winner's faction when the outcome is decided; for a story mission whose winner is not the local player, the galactic parent's story then receives `STORY_MISSION_LOST` with the mission's plot name (WST-51). | retail build MIS-E01 |
+| WST-116 | **Remake deviation: land missions are played as won.** Until land battles exist, a `LINK_TACTICAL` whose layer is not `SPACE`, and a human's land corruption mission on the timed route (WGCH-198), is played as won by its attacker instead of fought. The mission's plot (WST-44: `LINK_TACTICAL` parameter 7, or the corruption choice's tactical plot) is loaded for the local player and runs only its winning path: each of its events whose reward is `VICTORY` for the attacker triggers as `TRIGGER_EVENT` makes it (WST-103), then `STORY_VICTORY` for the attacker is sent (WST-115). The flags it sets go back to the one flag table (WST-62); its other rewards are dropped. Then `STORY_GENERIC` `battle_end_closed` is sent, as when a battle-end screen closes (WST-114). No battle runs, so no planet changes owner and no force is lost. | project deviation; retail build MIS-E02 for the `VICTORY` reward's winner |
+
+Retail's `VICTORY` reward (MIS-E02) names the winning faction in parameter 1 (required; an unknown faction or one without a
+player does nothing) and ends the mode's battle for that faction's player after the 7-second countdown, or after 1 second
+without the announcement when parameter 2 is a non-zero number. The battle-side runtime that runs a mission's plot during
+its battle is the next step; until then a space `LINK_TACTICAL` is refused with its reason.
+
+Cases: MIS-C1, `STORY_VICTORY` for the winner only, a forced trigger with its dependants, the flag setter
+(`victory_and_forced_triggers`). MIS-C2, the FoC story campaign opens: its first (land) mission is played as won, the
+mission's own win flag is set, the starting credits are paid and the corruption tutorial's speech chain runs
+(`story_campaign_opening` in the stock tests).
+
 ## Story summary pause
 
 | ID | Rule and conditions | Source |
