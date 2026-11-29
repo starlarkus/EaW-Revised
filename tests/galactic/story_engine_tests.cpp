@@ -10,6 +10,7 @@
 #include "eawr/data/xml.hpp"
 #include "eawr/platform/sim_workers.hpp"
 #include "eawr/sim/galactic/story_engine.hpp"
+#include "eawr/sim/galactic/story_order.hpp"
 #include "eawr/units/unit_tables_galactic.hpp"
 #include "eawr/vfs/vfs.hpp"
 
@@ -69,9 +70,9 @@ st::EconomyNotice tech(std::int64_t level) {
 }
 
 void order_and_prerequisites() {
-    // WST-06/20/21/22: AND inside a group, OR between groups, depth-first activation in document order
-    // (the interim WST-U01 rule, #4344 C1).
-    expect(st::interim_event_order == st::EventOrder::document, "WST-U01 interim rule is document order");
+    // WST-06/20/21/22: AND inside a group, OR between groups, depth-first activation in the sub-plot's walk order
+    // (WST-99/100). These names walk B, START, A, NEVER, C, D, E, F: START's dependants are B then A, A's are C then D.
+    expect(st::event_order == st::EventOrder::table, "WST-99..101 table order");
     auto e = engine({sub("S.xml", 1, {
         make("START", "STORY_ELAPSED", {"0"}),
         trig("A", {{"START"}}, "SPAWN_HERO", {"X"}),
@@ -84,7 +85,7 @@ void order_and_prerequisites() {
     })});
     expect(e.state().subplots[0].events[7].active && !e.state().subplots[0].events[1].active, "WST-06 no prerequisite group starts active, any group starts inactive");
     take(e.service(sec(0), false));
-    expect(names(e.take_triggered()) == Names{"A", "D", "B", "C"}, "WST-20/21 depth-first activation: A, its dependant D, then B and the AND event C");
+    expect(names(e.take_triggered()) == Names{"B", "A", "C", "D"}, "WST-20/21/100 depth-first activation in walk order: B, then A and its dependants C (the AND event) and D");
     expect(e.triggered("S.xml", "START") && !e.triggered("S.xml", "E") && !e.triggered("S.xml", "F"), "events without a satisfied group or a game event wait");
     take(e.service(sec(1), false));
     expect(e.take_triggered().empty(), "WST-14 a triggered event is not evaluated again");
@@ -156,7 +157,8 @@ void tech_levels() {
     take(up.notify(1, tech(1)));
     expect(up.take_triggered().empty() && !up.triggered("P1.xml", "NEXT"), "a same-level notice is not a change");
     take(up.notify(1, tech(3)));
-    expect(names(up.take_triggered()) == Names{"G1", "GN"}, "WST-33 level >= parameter, and -1 fires on the first change after the first value");
+    // P1 walks NEXT, T2, GN, G1 (WST-100).
+    expect(names(up.take_triggered()) == Names{"GN", "G1"}, "WST-33 level >= parameter, and -1 fires on the first change after the first value");
     expect(!up.triggered("P2.xml", "T2"), "WST-14 a dispatch naming a player reaches only that player's sub-plots");
     take(up.notify(2, tech(2)));
     expect(names(up.take_triggered()) == Names{"G2"}, "the other player's plot answers its own tech");
@@ -169,16 +171,20 @@ void perpetual_and_branches() {
     auto perpetual = trig("EVERY", {{"SRC"}}, "CREDITS", {"1"}); perpetual.perpetual = true;
     auto e = engine({sub("S.xml", 1, {src, perpetual, trig("ONCE", {{"SRC"}}, "CREDITS", {"2"})})});
     take(e.notify(1, tech(1))); take(e.notify(1, tech(2)));
-    expect(names(e.take_triggered()) == Names{"EVERY", "ONCE", "EVERY"}, "WST-22 a perpetual trigger fires once per activation, a plain one only once");
+    // SRC's dependants are ONCE then EVERY (the sub-plot walks SRC, ONCE, EVERY; WST-100).
+    expect(names(e.take_triggered()) == Names{"ONCE", "EVERY", "EVERY"}, "WST-22 a perpetual trigger fires once per activation, a plain one only once");
 
     auto first = trig("B1", {{"S0"}}, "CREDITS", {"1"}); first.branch = "BR";
-    auto second = trig("B2", {{"B1"}}, "CREDITS", {"2"}); second.branch = "br";
-    auto reset = make("RESET", "STORY_TECH_LEVEL", {"1"}); reset.reward_type = "RESET_BRANCH"; reset.reward_params[0] = {"Br"};
-    auto branches = engine({sub("S.xml", 1, {make("S0", "STORY_ELAPSED", {"0"}), first, second, reset})});
+    auto second = trig("B2", {{"B1"}}, "CREDITS", {"2"}); second.branch = "BR";
+    auto other = trig("B3", {{"S0"}}, "CREDITS", {"3"}); other.branch = "br";
+    auto reset = make("RESET", "STORY_TECH_LEVEL", {"1"}); reset.reward_type = "RESET_BRANCH"; reset.reward_params[0] = {"BR"};
+    auto branches = engine({sub("S.xml", 1, {make("S0", "STORY_ELAPSED", {"0"}), first, second, other, reset})});
     take(branches.service(sec(0), false));
-    expect(names(branches.take_triggered()) == Names{"B1", "B2"}, "branch events run once");
+    expect(names(branches.take_triggered()) == Names{"B1", "B2", "B3"}, "branch events run once");
     take(branches.notify(1, tech(1)));
+    // The members walk B2, B1: B2 waits for B1, which fires and releases B2. B3's branch differs in case (WST-105).
     expect(names(branches.take_triggered()) == Names{"RESET", "B1", "B2"}, "WST-24 RESET_BRANCH clears the branch and re-checks its prerequisites");
+    expect(branches.triggered("S.xml", "B3"), "WST-105 a branch name matches exactly as written: br is another branch");
 
     auto disable = make("OFF", "STORY_TECH_LEVEL", {"1"}); disable.reward_type = "DISABLE_BRANCH"; disable.reward_params[0] = {"BR"}; disable.reward_params[1] = {"1"};
     auto hit = trig("HIT", {{"S0"}}, "CREDITS", {"1"}); hit.branch = "BR";
@@ -202,6 +208,74 @@ void perpetual_and_branches() {
         "WST-24 the fourth nested reset is refused");
     expect(std::any_of(nested.diagnostics().begin(), nested.diagnostics().end(), [](const auto& d) { return d.reason.find("nesting") != std::string::npos; }),
         "the refusal is reported");
+}
+
+// WST-99: the walk order of the keyed tables. The expected orders were recorded from the toolchain library the retail build
+// links (see the walk); they cover a table that never grows, the growth from 8 to 64 and from 64 to 512 buckets, and a
+// repeated key.
+void table_order() {
+    expect(st::name_key("123456789") == 0xCBF43926U, "WST-99 the key is the standard CRC-32 of the bytes");
+    std::vector<std::uint32_t> keys;
+    for (int i = 0; i < 70; ++i) keys.push_back(st::name_key((i < 10 ? "EVENT_0" : "EVENT_") + std::to_string(i)));
+    const std::vector<std::size_t> seventy{0, 5, 9, 21, 7, 24, 6, 1, 63, 8, 60, 2, 50, 66, 3, 4, 23, 28, 10, 14, 44, 11, 13, 12,
+        32, 15, 16, 26, 17, 18, 61, 19, 20, 53, 22, 25, 27, 55, 29, 30, 46, 31, 33, 34, 35, 39, 36, 37, 38, 59, 49, 40, 41, 62,
+        42, 43, 45, 47, 48, 51, 52, 54, 56, 57, 58, 64, 65, 67, 68, 69};
+    expect(st::table_walk_order(keys) == seventy, "WST-99 seventy names walk in table order across two growths");
+    keys.resize(8);
+    expect(st::table_walk_order(keys) == (std::vector<std::size_t>{0, 5, 7, 6, 1, 2, 3, 4}), "WST-99 eight names fill the first table");
+    keys.clear();
+    for (const char* name : {"ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOXTROT", "GOLF", "HOTEL", "INDIA", "JULIET", "BRAVO", "KILO"})
+        keys.push_back(st::name_key(name));
+    expect(st::table_walk_order(keys) == (std::vector<std::size_t>{0, 1, 2, 4, 3, 5, 6, 7, 8, 9, 11}),
+        "WST-99 a repeated key keeps its first place and adds no entry");
+}
+
+// WST-102..106: the graph rewards as the retail build runs them.
+void graph_rewards() {
+    auto set_bare = trig("SET_BARE", {{"S0"}}, "SET_FLAG", {"Bare"});
+    auto set_two = trig("SET_TWO", {{"S0"}}, "SET_FLAG", {"Two"}, {"2x"});
+    auto inc_bare = trig("INC_BARE", {{"SET_TWO"}}, "INCREMENT_FLAG", {"Two"});
+    auto off_bare = trig("OFF_BARE", {{"S0"}}, "DISABLE_STORY_EVENT", {"KEEP"});
+    auto branch_bare = trig("BRANCH_BARE", {{"S0"}}, "DISABLE_BRANCH", {"BR"});
+    auto keep = make("KEEP", "STORY_TECH_LEVEL", {"1"}); keep.branch = "BR";
+    auto e = engine({sub("S.xml", 1, {make("S0", "STORY_ELAPSED", {"0"}), set_bare, set_two, inc_bare, off_bare, branch_bare, keep})});
+    take(e.service(sec(0), false));
+    expect(!e.flag("BARE") && e.flag("TWO") == 2, "WST-102 SET_FLAG without a value sets nothing; the value reads like atoi (2x is 2)");
+    take(e.notify(1, tech(1)));
+    expect(e.triggered("S.xml", "KEEP"), "WST-102 a disable reward without its switch disables nothing, and INCREMENT_FLAG without a delta adds nothing");
+    expect(e.flag("TWO") == 2 && e.diagnostics().size() == 4, "each incomplete reward is reported");
+
+    // WST-103: TRIGGER_EVENT fires the named event in every sub-plot that holds it, in the story's walk order.
+    auto shout = make("SHOUT", "STORY_TECH_LEVEL", {"1"}); shout.reward_type = "TRIGGER_EVENT"; shout.reward_params[0] = {"shared"};
+    auto everyone = engine({
+        sub("Caller.xml", 1, {shout}),
+        sub("Act1.xml", 1, {trig("SHARED", {{"NEVER"}}, "CREDITS", {"1"}), make("NEVER", "STORY_TECH_LEVEL", {"9"})}),
+        sub("Act2.xml", 2, {trig("SHARED", {{"NEVER"}}, "CREDITS", {"2"}), make("NEVER", "STORY_TECH_LEVEL", {"9"})}, false),
+    });
+    take(everyone.notify(1, tech(1)));
+    const auto rows = everyone.take_triggered();
+    std::vector<std::string> where;
+    for (const auto& row : rows) where.push_back(row.subplot + ":" + row.event);
+    expect(where == (Names{"Caller.xml:SHOUT", "Act1.xml:SHARED", "Act2.xml:SHARED"}),
+        "WST-103 every sub-plot holding the event fires it, waiting or suspended, in walk order (Caller, Act1, Act2)");
+
+    // WST-104: RESET_EVENT also resets each event of Reward_Param_List.
+    auto again = make("AGAIN", "STORY_TECH_LEVEL", {"1"}); again.reward_type = "RESET_EVENT"; again.reward_list = {"ONE", "TWO"};
+    auto resets = engine({sub("S.xml", 1, {make("S0", "STORY_ELAPSED", {"0"}), trig("ONE", {{"S0"}}), trig("TWO", {{"S0"}}), again})});
+    take(resets.service(sec(0), false));
+    take(resets.notify(1, tech(1)));
+    expect(!resets.triggered("S.xml", "ONE") && !resets.triggered("S.xml", "TWO") && !resets.active("S.xml", "ONE"),
+        "WST-104 the listed events are reset and wait for their prerequisites again");
+
+    // WST-106: a prerequisite group whose names are all unknown counts as met when the event is checked; only a branch
+    // reset checks such an event.
+    auto orphan = trig("ORPHAN", {{"NOSUCH"}}, "CREDITS", {"1"}); orphan.branch = "LOST";
+    auto check = make("CHECK", "STORY_TECH_LEVEL", {"1"}); check.reward_type = "RESET_BRANCH"; check.reward_params[0] = {"LOST"};
+    auto lost = engine({sub("S.xml", 1, {orphan, check})});
+    take(lost.service(sec(0), false));
+    expect(!lost.triggered("S.xml", "ORPHAN"), "an event whose prerequisites never resolve waits");
+    take(lost.notify(1, tech(1)));
+    expect(names(lost.take_triggered()) == (Names{"CHECK", "ORPHAN"}), "WST-106 the branch reset finds its empty group met and fires it");
 }
 
 void sub_plots_and_elements() {
@@ -980,7 +1054,8 @@ void conquest_events() {
     expect(names(e.take_triggered()) == (Names{"ENEMY", "TWICE"}), "an enemy conquest fires the enemy filter; TWICE counts down to zero over its two listed planets");
     take(e.notify(std::nullopt, conquest("Gamma", 7, 9)));
     take(e.notify(std::nullopt, st::ConquestCountNotice{"Gamma", 0}));
-    expect(names(e.take_triggered()) == (Names{"NEUTRAL", "ANY_NONE", "THREE"}), "a stranger's conquest is neutral; FILTER_NONE with a listed planet; the third conquest fires the count");
+    // The sub-plot walks THREE, FRIENDLY, ENEMY, ANY_NONE, NEUTRAL, TWICE (WST-100); the count notice comes second.
+    expect(names(e.take_triggered()) == (Names{"ANY_NONE", "NEUTRAL", "THREE"}), "a stranger's conquest is neutral; FILTER_NONE with a listed planet; the third conquest fires the count");
     auto only = engine({sub("S.xml", 1, {counting("C", "STORY_CONQUER", {})}), sub("P2.xml", 2, {counting("C2", "STORY_CONQUER", {})})});
     take(only.notify(2, conquest("A", 2, 9)));
     expect(names(only.take_triggered()) == (Names{"C2"}), "a notice that names a player reaches only the plots of that player (WST-14)");
@@ -1121,7 +1196,8 @@ void travel_events() {
     for (const auto& row : e.unavailable()) expect(row.event == "REFUSED" && row.reason.find("no refused-invasion notice") != std::string::npos,
         "only the invasion bounce lacks an emitter");
     take(e.notify(std::nullopt, arrival(st::Travel::enter, "Alpha", 1, {"Type_One"}, 1)));
-    expect(names(e.take_triggered()) == (Names{"ANY", "HERE", "MINE"}), "WST-31 a planet list, case-insensitive, and the friendly filter relative to the plot's owner");
+    // The sub-plot walks ANY, MINE, HERE, ... (WST-100).
+    expect(names(e.take_triggered()) == (Names{"ANY", "MINE", "HERE"}), "WST-31 a planet list, case-insensitive, and the friendly filter relative to the plot's owner");
     take(e.notify(std::nullopt, arrival(st::Travel::enter, "Zeta", 2, {"Type_One"}, 1)));
     expect(names(e.take_triggered()) == (Names{"FOES"}), "an enemy fleet fires only the enemy filter");
     take(e.notify(std::nullopt, arrival(st::Travel::enter, "Beta", 1, {"Type_One"}, 1)));
@@ -1197,7 +1273,8 @@ void move_events() {
     take(e.notify(std::nullopt, hero_move("HERO_TWO", "Gamma", 2)));
     expect(names(e.take_triggered()) == (Names{"HERO_ONLY"}), "a hero list matches case-insensitively, and an enemy hero counts: there is no owner filter");
     take(e.notify(std::nullopt, hero_move("Hero_One", "Alpha")));
-    expect(names(e.take_triggered()) == (Names{"HERE_ONLY", "BOTH"}), "hero and planet must both match");
+    // The sub-plot walks ENTERS, BOTH, ANY, HERO_ONLY, HERE_ONLY (WST-100).
+    expect(names(e.take_triggered()) == (Names{"BOTH", "HERE_ONLY"}), "hero and planet must both match");
     take(e.notify(std::nullopt, arrival(st::Travel::enter, "Alpha", 1, {"Hero_One"}, 1)));
     expect(names(e.take_triggered()) == (Names{"ENTERS"}), "a plain arrival does not fire a move event by itself");
 }
@@ -1855,7 +1932,7 @@ int case_galactic_story_engine_tests(int argc, char** argv) {
             installed_campaign_routes(argv[2], argv[3]);
             return galactic_test::failures ? 1 : 0;
         }
-        order_and_prerequisites(); elapsed_time(); flags(); tech_levels(); click_gui(); open_corruption(); click_listeners(); click_command_codec(); perpetual_and_branches(); sub_plots_and_elements(); lua_plot_commands();
+        order_and_prerequisites(); elapsed_time(); flags(); tech_levels(); click_gui(); open_corruption(); click_listeners(); click_command_codec(); perpetual_and_branches(); table_order(); graph_rewards(); sub_plots_and_elements(); lua_plot_commands();
         land_battle_seam(); cycles_and_tactical_triggers(); digest_covers_clocks(); multiplayer_gate(); hero_unlock_flavour_probe(); construction_refusals(); save_and_restore();
         loader(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
         campaign_story_routes(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
