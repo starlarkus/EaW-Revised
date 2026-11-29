@@ -129,6 +129,10 @@ to be an agreed tick. So the story keeps its own lines and the presentation repo
   and the story-forced victory of WGS-130, and the tutorial's retreat refusal), the text, speech and objective rewards go to
   the battle presentation (`verb_story_presentation`), and the battle's speech lines end at once (a deviation until the battle
   presentation plays story speech). The plot's state is saved with the child's script engine.
+- **Story battles in the viewer.** A campaign battle's feed carries the battle scripts' letterbox, story camera and fade,
+  control lock and presentation calls as a skirmish battle's does, so a story mission's cinematic plays. The text and
+  objective rewards become the same objective and screen-text events the galactic HUD reads (objectives numbered by a
+  battle-local objective list), drawn by a battle overlay (`BattleStoryText`, placeholder chrome like the galactic one).
 - **What the battle host gives story scripts.** The hinted map objects and markers (BHR-01, battle-hint-radar-lua.md); the
   passengers the battle's transports carry (a hero company's member such as Tyber Zann), whose parent object is their
   transport; script creations of units for a player without an economy account (a neutral or background player), issued by

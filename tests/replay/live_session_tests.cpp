@@ -6,6 +6,10 @@
 
 #include "../support/check.hpp"
 #include "../../src/platform/live_script_hide_requests.hpp"
+#include "../../src/platform/script_presentation.hpp"
+#include "eawr/campaign/game_session.hpp"
+#include "eawr/script/authoritative/letter_box.hpp"
+#include "eawr/script/foc/tactical_ai.hpp"
 #include "eawr/platform/live_session.hpp"
 #include "eawr/core/tick_profile.hpp"
 #include "eawr/platform/live_scripts.hpp"
@@ -1931,6 +1935,71 @@ void test_perf_feed_runtime_switch(const std::filesystem::path& fixtures) {
     }
 }
 
+// The battle scripts' presentation commands read back as the viewer's requests, for a skirmish and a campaign's child battle alike;
+// a story battle's objective and text rewards become the galactic HUD's story events, numbered by the battle's own objective list.
+void test_script_presentation_requests() {
+    namespace auth = eawr::script::authoritative;
+    namespace sp = eawr::platform::script_presentation;
+    namespace st = eawr::sim::galactic::story;
+    const auto command = [](std::string_view verb, auth::ValueList arguments) {
+        auth::ScriptCommand made;
+        made.verb = std::string(verb);
+        made.arguments = std::move(arguments);
+        return made;
+    };
+    const auto text = [](std::string value) { return auth::Value::text(std::move(value)); };
+    const std::vector<auth::ScriptCommand> calls{
+        command(auth::verb_tactical_letter_box, {text("in"), text("1.5")}),
+        command(auth::verb_tactical_letter_box, {text("out"), text("-1")}),
+        command(eawr::script::foc::verb_lock_controls, {auth::Value{true}}),
+        command(eawr::script::foc::verb_presentation_call, {text("Play_Music"), text("Underworld_Theme")}),
+        command(eawr::script::foc::verb_presentation_call, {text("Broken"), auth::Value{true}}),
+    };
+    const auto letterbox = sp::letterbox(calls, 7);
+    expect(letterbox.size() == 1 && letterbox[0].in && letterbox[0].seconds == 1.5 && letterbox[0].tick == 7,
+        "a letterbox call reads back; one with negative seconds is dropped");
+    const auto locks = sp::lock_controls(calls, 7);
+    expect(locks.size() == 1 && locks[0].locked && locks[0].kind == eawr::platform::LiveStoryPresentationRequest::Kind::lock_controls,
+        "Lock_Controls reads back");
+    const auto played = sp::calls(calls, 7);
+    expect(played.size() == 1 && played[0].name == "Play_Music" && played[0].arguments == std::vector<std::string>{"Underworld_Theme"},
+        "a presentation call reads back; one with a word that is not text is dropped");
+
+    const auto reward = [&](std::vector<std::string> words) {
+        auth::ValueList arguments;
+        for (auto& word : words) arguments.push_back(text(std::move(word)));
+        return command(eawr::campaign::verb_story_presentation, std::move(arguments));
+    };
+    std::optional<st::Goals> goals;
+    const std::vector<auth::ScriptCommand> first{
+        reward({"ADD_OBJECTIVE", " TEXT_OBJECTIVE_A "}), reward({"ADD_OBJECTIVE", "TEXT_OBJECTIVE_B"}),
+        reward({"SPEECH", "SOME_SPEECH"}), reward({"SCREEN_TEXT", "TEXT_LINE", "5"}),
+        reward({"MULTIMEDIA", "TEXT_SPOKEN", "", "", "", "", "", "", "SPEECH_EVENT"}),
+        reward({"MULTIMEDIA", "", "", "", "", "", "", "", "SPEECH_EVENT"}),
+    };
+    const auto shown = sp::story_battle(first, goals, 9);
+    const auto objective = [](const eawr::platform::LiveStoryPresentationRequest& request) {
+        return std::get_if<st::ObjectiveChanged>(&request.event.payload);
+    };
+    const auto line = [](const eawr::platform::LiveStoryPresentationRequest& request) {
+        return std::get_if<st::ConsumerRequest>(&request.event.payload);
+    };
+    expect(shown.size() == 4 && shown[0].tick == 9 && shown[0].kind == eawr::platform::LiveStoryPresentationRequest::Kind::story,
+        "two objectives and two text lines; a speech and a MULTIMEDIA without text show nothing");
+    if (shown.size() == 4) {
+        expect(objective(shown[0]) && objective(shown[0])->value && objective(shown[0])->value->text_id == "TEXT_OBJECTIVE_A"
+            && objective(shown[0])->value->number == 1, "the first objective, trimmed, takes number 1");
+        expect(objective(shown[1]) && objective(shown[1])->value && objective(shown[1])->value->number == 2, "the second takes 2");
+        expect(line(shown[2]) && line(shown[2])->consumer == st::Consumer::text && line(shown[2])->parameters.size() == 7
+            && line(shown[2])->parameters[0] == "TEXT_LINE" && line(shown[2])->parameters[1] == "5", "SCREEN_TEXT keeps its parameters");
+        expect(line(shown[3]) && line(shown[3])->parameters[0] == "TEXT_SPOKEN", "MULTIMEDIA shows its screen text");
+    }
+    const auto later = sp::story_battle(std::vector<auth::ScriptCommand>{reward({"OBJECTIVE_COMPLETE", "TEXT_OBJECTIVE_B"})}, goals, 10);
+    expect(later.size() == 1 && objective(later[0]) && objective(later[0])->value
+        && objective(later[0])->value->status == st::ObjectiveStatus::complete && objective(later[0])->value->number == 2,
+        "a later completion marks the battle's own objective");
+}
+
 int main(const int argc, const char* const argv[]) {
     {
         namespace profile = eawr::core::tick_profile;
@@ -2000,6 +2069,7 @@ int main(const int argc, const char* const argv[]) {
     test_time_controls_keep_hashes(argv[1]);
     test_simulation_thread_exception();
     test_loading_barrier_and_second_session(argv[1]);
+    test_script_presentation_requests();
     if (failures != 0) {
         std::cerr << failures << " live session check(s) failed\n";
         return 1;

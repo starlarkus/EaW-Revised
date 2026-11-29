@@ -38,6 +38,7 @@
 #include "eawr/core/build_identity.hpp"
 #include "eawr/checkpoint/game.hpp"
 #include "save_repository.hpp"
+#include "../script_presentation.hpp"
 #include "live_save_transport.hpp"
 #include "../../campaign/galactic_ai_runtime.hpp"
 #include "../../campaign/galactic_ai_usability.hpp"
@@ -1222,6 +1223,8 @@ public:
                 battle_hashes_.clear();
                 battle_events_ = LiveEventLog{LiveEventLog::Bounds{}};
                 battle_sub_object_hides_.clear();
+                battle_script_presentation_ = {};
+                battle_goals_.reset();
                 battle_fog_.clear();
                 ready_conflict_ = 0;
                 battle_paused_ = true;
@@ -1261,6 +1264,7 @@ public:
             battle_snapshots_.push_back(snapshot);
             if (battle_snapshots_.size() > 64) battle_snapshots_.pop_front();
             battle_events_.record(*snapshot, stepped.value().asteroid_impacts, battle_base_types_, stepped.value().damage_changes);
+            publish_battle_presentation(stepped.value().battle_presentation, snapshot->completed_tick());
             for (const auto& command : stepped.value().battle_presentation) {
                 const bool sub_object = command.verb == script::foc::verb_hide_sub_object;
                 if ((!sub_object && command.verb != script::foc::verb_hide_sound)
@@ -2182,6 +2186,31 @@ public:
     std::deque<std::shared_ptr<const sim::tactical::TacticalSnapshot>> battle_snapshots_;
     LiveEventLog battle_events_{LiveEventLog::Bounds{}};
     LiveScriptHideRequests battle_sub_object_hides_;
+    // The child battle's script presentation since the viewer last took it (letterbox, story camera and fade, lock controls,
+    // the story battle's objectives and text, presentation calls); local presentation only, never saved or hashed.
+    struct BattleScriptPresentation {
+        std::vector<LiveLetterboxRequest> letterbox;
+        std::vector<LiveStoryRequest> story;
+        std::vector<LiveStoryPresentationRequest> story_presentation;
+        std::vector<LivePresentationCall> calls;
+    } battle_script_presentation_;
+    std::optional<sim::galactic::story::Goals> battle_goals_; // a story battle's own objective list, numbered as the galaxy's
+
+    // The battle scripts' presentation, and a story battle's text and objective rewards (script_presentation::story_battle).
+    // Bounded: the newest count.
+    void publish_battle_presentation(const std::vector<script::authoritative::ScriptCommand>& commands, const std::uint64_t tick) {
+        auto& out = battle_script_presentation_;
+        const auto keep = [](auto& list, auto made) {
+            list.insert(list.end(), std::make_move_iterator(made.begin()), std::make_move_iterator(made.end()));
+            constexpr std::size_t bound = 256;
+            if (list.size() > bound) list.erase(list.begin(), list.end() - static_cast<std::ptrdiff_t>(bound));
+        };
+        keep(out.letterbox, script_presentation::letterbox(commands, tick));
+        keep(out.story, script_presentation::story(commands, tick));
+        keep(out.story_presentation, script_presentation::lock_controls(commands, tick));
+        keep(out.calls, script_presentation::calls(commands, tick));
+        keep(out.story_presentation, script_presentation::story_battle(commands, battle_goals_, tick));
+    }
     std::uint64_t galactic_cursor_{};
     std::deque<LiveGalacticEvent> galactic_events_;
     LiveStoryFeed story_feed_;
@@ -2275,6 +2304,22 @@ public:
     std::vector<LiveSubObjectHideRequest> take_sub_object_hide_requests() override {
         const std::lock_guard lock(owner_->mutex_);
         return current() ? owner_->battle_sub_object_hides_.take() : std::vector<LiveSubObjectHideRequest>{};
+    }
+    std::vector<LiveLetterboxRequest> take_letterbox_requests() override {
+        const std::lock_guard lock(owner_->mutex_);
+        return current() ? std::exchange(owner_->battle_script_presentation_.letterbox, {}) : std::vector<LiveLetterboxRequest>{};
+    }
+    std::vector<LiveStoryRequest> take_story_requests() override {
+        const std::lock_guard lock(owner_->mutex_);
+        return current() ? std::exchange(owner_->battle_script_presentation_.story, {}) : std::vector<LiveStoryRequest>{};
+    }
+    std::vector<LiveStoryPresentationRequest> take_story_presentation_requests() override {
+        const std::lock_guard lock(owner_->mutex_);
+        return current() ? std::exchange(owner_->battle_script_presentation_.story_presentation, {}) : std::vector<LiveStoryPresentationRequest>{};
+    }
+    std::vector<LivePresentationCall> take_presentation_calls() override {
+        const std::lock_guard lock(owner_->mutex_);
+        return current() ? std::exchange(owner_->battle_script_presentation_.calls, {}) : std::vector<LivePresentationCall>{};
     }
     bool running() const { return !owner_->stopping_ && current() && owner_->frame_.conflict && owner_->frame_.conflict->id == conflict_->id; }
     std::optional<AgreedPacing> agreed_pacing() const override {

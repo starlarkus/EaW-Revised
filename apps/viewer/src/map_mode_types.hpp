@@ -9,6 +9,7 @@
 #include "eawr/presentation/ui/time_controls.hpp"
 #include "eawr/sim/tactical/retreat.hpp"
 #include "attract_camera.hpp"
+#include "battle_story_text.hpp"
 #include "battlecam_chase.hpp"
 #include "battlecam_rotation_filter.hpp"
 #include "battlecam_selection.hpp"
@@ -115,6 +116,7 @@ struct MapMode::State final {
     // session, the population and the space view, so it goes first.
     std::unique_ptr<BattleInput> battle;
     bool story_controls_locked{};
+    std::unique_ptr<BattleStoryText> battle_story_text; // a story battle's objectives and screen text (WST-47/48)
     // #80: the live battle's shots, hits and explosions; released with the population, declared
     // after the session it reads.
     std::unique_ptr<BattleEffects> battle_effects;

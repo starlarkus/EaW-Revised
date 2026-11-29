@@ -37,6 +37,7 @@ set(EAWR_VIEWER_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/map_mode_land_live.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/land_battle_scene.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/map_mode_live.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/battle_story_text.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/map_mode_camera_probe.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/map_mode_particles.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/map_mode_hud.cpp"

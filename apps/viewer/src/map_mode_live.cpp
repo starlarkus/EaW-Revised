@@ -1039,8 +1039,15 @@ std::optional<int> MapMode::process(const double delta) {
                 state.story_controls_locked = request.locked;
                 if (state.space) state.space->camera_user_lock(request.locked);
                 if (state.map_camera) state.map_camera->set_user_locked(request.locked);
+            } else if (request.kind == platform::LiveStoryPresentationRequest::Kind::story) {
+                if (!state.battle_story_text) state.battle_story_text = std::make_unique<BattleStoryText>();
+                state.battle_story_text->apply(request.event);
             }
         }
+    }
+    if (state.battle_story_text && state.perf_host && state.hud) {
+        auto* hud = state.hud.get();
+        state.battle_story_text->service(*state.perf_host, [hud](const std::string& id) { return hud->localized_text(id, id); }, delta);
     }
     if (state.space) state.space->camera_user_lock(state.story_controls_locked);
     if (state.map_camera) state.map_camera->set_user_locked(state.story_controls_locked);
