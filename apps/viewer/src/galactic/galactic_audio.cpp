@@ -386,6 +386,30 @@ void GalacticAudio::corruption_success_speech(const std::string_view event) {
         problems_.push_back("speech queue full: " + std::string(event));
 }
 
+void GalacticAudio::story_speech(const sim::galactic::story::SpeechQueue& queue) {
+    if (queue.kills != story_kills_) { // WST-74: the kill stops the stream and empties the queue; the story already heard of it
+        story_kills_ = queue.kills;
+        speech_queue_.clear();
+        speech_player_->stop();
+        speech_stream_.finished(false);
+        speech_started_ = false;
+    }
+    for (const auto& line : queue.lines) {
+        if (line.line <= story_queued_) continue;
+        const auto found = speech_events_.find(audio::upper(line.name));
+        const auto* event = found != speech_events_.end() ? &found->second : &missing_speech_;
+        if (!speech_queue_.push(event, "Story_Speech", line.line)) break; // full: the line is offered again next frame
+        story_queued_ = line.line;
+        if (event == &missing_speech_ && problems_.size() < 256) problems_.push_back("missing speech event: " + line.name);
+    }
+}
+
+// SND-44: the front entry leaves the queue; a story line's id goes back to the story (WST-109).
+void GalacticAudio::pop_speech() {
+    if (const auto* front = speech_queue_.front(); front && front->story_line) finished_story_lines_.push_back(front->story_line);
+    speech_queue_.pop();
+}
+
 void GalacticAudio::build_completed_music(const std::string_view type) {
     if (type.empty()) return;
     const auto name = value(type_fields(type), "Build_Music_Completed");
@@ -431,12 +455,12 @@ void GalacticAudio::update_speech(const bool paused) {
     if (!front) return;
     if (speech_started_) {
         if (speech_stream_.contains(speech_handle_)) return;
-        speech_queue_.pop(); speech_started_ = false;
+        pop_speech(); speech_started_ = false;
         front = speech_queue_.front();
         if (!front) return;
     }
     const auto& speech = *front->event;
-    if (!speech_stream_.admit(3) || speech.files.empty()) { speech_queue_.pop(); return; }
+    if (!speech_stream_.admit(3) || speech.files.empty()) { pop_speech(); return; }
     const auto& file = speech.files[static_cast<std::size_t>(random_.between(0, static_cast<int>(speech.files.size()) - 1))];
     const std::string path = audio::speech_sample_path("english", file);
     const auto key = audio::galactic_stream_key(audio::GalacticStreamKind::speech, path);
@@ -449,7 +473,7 @@ void GalacticAudio::update_speech(const bool paused) {
         if (loaded.is_null() && problems_.size() < 256) problems_.push_back("missing or undecodable speech: " + path);
         streams_.emplace(key, loaded);
     }
-    if (loaded.is_null()) { speech_queue_.pop(); return; }
+    if (loaded.is_null()) { pop_speech(); return; }
     speech_player_->stop(); speech_player_->set_stream(loaded);
     speech_player_->set_volume_db(db(muted_ ? 0 : speech.volume));
     record_start("speech", speech.name, speech_player_->get_bus(), speech_player_->get_volume_db(), speech.volume);

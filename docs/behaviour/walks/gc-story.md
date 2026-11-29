@@ -322,6 +322,37 @@ Unknown: two different names whose keys collide are one entry in the original (t
 lookups by either name reach it); ours keeps both and walks the later one after the table's entries. No stock or known mod
 data has such a pair.
 
+## Story speech
+
+This section sources the speech side of WST-48/59/72/74. Source: **retail build** (the 64-bit executable, static read,
+2026-11-28, SPK-E01..E04). Stock data: every name a stock FoC or base-game `STORY_SPEECH_DONE` event waits for is
+queued by a `SPEECH` or `MULTIMEDIA` reward of the stock plots and is in the speech table, with two exceptions: one
+tactical mission of the base-game Rebel campaign waits for a line that no reward queues, and one Underworld campaign
+event (`Corruption_Tutorial_Dialog_09a`) authors `6` as its speech name, so it never fires from a finished speech.
+
+| ID | Rule and conditions | Source |
+|---|---|---|
+| WST-108 | **Queueing a story line.** `SPEECH` takes its speech event from parameter 1, `MULTIMEDIA` from parameter 8 (WST-74); a `SPEECH` reward without one does nothing at all. With a name, the kill of WST-74 runs first (each killed line completes, WST-109); then the name is looked up case-insensitively in the speech table (`SpeechEvents.xml`, where a repeated name keeps its first entry). An unknown name logs a warning and queues nothing, so it never completes and no `STORY_SPEECH_DONE` event waiting for it fires. A known name joins the end of the one speech queue that every speech shares (SND-44). `MULTIMEDIA`'s screen text is the `SCREEN_TEXT` reward itself, over the same parameters 1..7. | retail build SPK-E01 |
+| WST-109 | **Completion reaches the story.** Every speech event that leaves the queue by finishing, by failing to start (SND-44) or by a kill with callbacks (WST-72) sends `STORY_SPEECH_DONE` with that event's name, as the speech table writes it, to every active sub-plot of the active mode's story, whoever queued it (build and corruption announcements included); then the `TEXT_SPEECH_<name>` screen text is removed. A kill sends one completion per killed entry, in queue order, each with its rewards run before the next and before the reward that killed them queues its own line. The queue is serviced on the application's real-time loop: only while the window has focus, and not while the game is paused by its pause control or the options dialog is open, so a story line never finishes during a pause. | retail build SPK-E02 |
+| WST-110 | **Saves.** A save keeps the queued speech events in order, by upper-cased name. Loading empties the queue without story callbacks and appends the saved entries unplayed: a line that was playing starts again from its beginning and still completes. | retail build SPK-E03 |
+| WST-111 | `STORY_GENERIC`, `STORY_BUY_BLACK_MARKET` and `STORY_GALACTIC_SABOTAGE` share the string evaluator of `STORY_SPEECH_DONE` and `STORY_CLICK_GUI`: `Event_Param1` is the name list, and an upper-cased notice name that equals a listed name triggers the event (WST-23, WST-37, WST-84). | retail build SPK-E04 |
+
+Remake (`docs/gc-story-engine.md`, "Story speech"): the story engine keeps the lines that story rewards queue, with their
+ids, as saved and digested story state; the presentation plays them and reports each one that finishes or cannot start
+with the `StorySpeechDone` session command, so every peer takes the line off the queue at the same tick. A report for a
+line that is no longer at the front (killed meanwhile, or reported by another seat first) changes nothing.
+
+Cases: SPK-C1, an unknown name queues nothing; a known one keeps the table's spelling; only the front line finishes; a kill
+takes every line and is counted; a save brings the lines back (`speech_queue`). SPK-C2, `MULTIMEDIA` shows its text and
+speaks parameter 8; a finished line fires its event and drops its `TEXT_SPEECH_` text; a kill runs the killed line's reward
+(another `SPEECH`) before the new line is queued; stale reports change nothing; the game checkpoint keeps the lines;
+1 and 4 workers agree (`speech_in_the_session`).
+
+Open deviations: announcements (build and corruption speech) are not story lines in the remake, so their completion does
+not reach the story; no stock plot waits for one. A galactic line still queued when a battle opens waits for the galaxy
+view, where the original would deliver its completion to the battle's story. The battle-end dialogs' pending-event flush
+(WST-59/72) and the command-bar movie of `MULTIMEDIA` (parameter 9) are not implemented.
+
 ## Story summary pause
 
 | ID | Rule and conditions | Source |
@@ -546,7 +577,7 @@ presentation (M 3.25, L 6.5).
 | P2 Galactic notifiers into the story | WST-30..39, 52 (M4 tactical branches gated) | missing; galaxy model, production, economy, corruption, conflict return | Story notifications and admission queries (legacy EAWR-2042) | L, 5.5 | P1, galaxy model (legacy EAWR-680), control (legacy EAWR-1114), production (legacy EAWR-682), return (legacy EAWR-1116), corruption (legacy EAWR-1140) | yes, per notifier |
 | P3 Galactic reward handlers | WST-40..46 | missing; production, economy_rules, galaxy model, movement commands, victory monitor | Galactic story reward adapters (legacy EAWR-2043) | L, 5.5 | P1, P2 for spawn placement on a real galaxy, victory (legacy EAWR-1150) | yes: spawn/unlock first (stock GC needs only these) |
 | P4 Story Lua bridge and galactic story API | WST-53..57 | missing; Lua host (L-rules), new galactic bindings | Existing galactic Lua host (legacy EAWR-1991), comment with story contracts | L, 6.9 existing foundation allowance; no additional estimate | P1, shared session composition (legacy EAWR-1980), deterministic Lua profile | yes |
-| P5 Story presentation: holocron goals, objectives and ordered presentation notifications | WST-47..49, 58, 59 | **intro holocron goal live** (the stock intro event adds its goal for the plot owner; the session publishes the goal row and one summary request, the viewer opens a plain summary at the authored chapter; the goal rows ride the checkpoint, owner tail v48, and stay outside the state digest because they only record that a digested event triggered once). **`FLASH_GUI`, `LOCK_CONTROLS` and `SCROLL_LOCK` live** as local HUD state (HCB-69); **objectives (`ADD_OBJECTIVE` family) and `SCREEN_TEXT` live** (HCB-70, campaign owner format 7). **`STORY_GOAL_COMPLETED`/`REMOVE_STORY_GOAL` live**, with the authored Active/Completed story window, goal selection and the (local) viewed and remove-after-viewed handling (HCB-71). Still missing: saved viewed state, the advisor line and sound of the quiet path (ids are empty sink stubs), speech, movie and flash services, dialog timing, speech and teletype commands; HUD toolkit, audio/speech, movie player | Story goal/objective integration (legacy EAWR-2044); extends HUD script bridge (legacy EAWR-236) and uses story speech/holograms (legacy EAWR-1669), advisor queue/history (legacy EAWR-1158) | L, 6.5 | P1, P3, the existing bridge/audio/advisor services, galactic UI track (legacy EAWR-1952) | yes |
+| P5 Story presentation: holocron goals, objectives and ordered presentation notifications | WST-47..49, 58, 59 | **intro holocron goal live** (the stock intro event adds its goal for the plot owner; the session publishes the goal row and one summary request, the viewer opens a plain summary at the authored chapter; the goal rows ride the checkpoint, owner tail v48, and stay outside the state digest because they only record that a digested event triggered once). **`FLASH_GUI`, `LOCK_CONTROLS` and `SCROLL_LOCK` live** as local HUD state (HCB-69); **objectives (`ADD_OBJECTIVE` family) and `SCREEN_TEXT` live** (HCB-70, campaign owner format 7). **`STORY_GOAL_COMPLETED`/`REMOVE_STORY_GOAL` live**, with the authored Active/Completed story window, goal selection and the (local) viewed and remove-after-viewed handling (HCB-71). **Story speech live** (`SPEECH`, `MULTIMEDIA` speech and screen text, `STORY_SPEECH_DONE`; WST-108..110). Still missing: saved viewed state, the advisor line and sound of the quiet path (ids are empty sink stubs), the command-bar movie, movie and flash services, dialog timing, speech and teletype commands; HUD toolkit, audio/speech, movie player | Story goal/objective integration (legacy EAWR-2044); extends HUD script bridge (legacy EAWR-236) and uses story speech/holograms (legacy EAWR-1669), advisor queue/history (legacy EAWR-1158) | L, 6.5 | P1, P3, the existing bridge/audio/advisor services, galactic UI track (legacy EAWR-1952) | yes |
 | P6 Story-linked tactical missions (space first) | WST-44, 50, 51 | missing; conflict handoff, tactical session, victory | Existing conflict admission (legacy EAWR-1115), comment with story overrides | L existing ticket; M, 2.75 story subset within it (not additive); land path is M4 | P1, P3, conflict nesting (legacy EAWR-1986), conflict entry builder (legacy EAWR-1989), GC tactical setup (legacy EAWR-2006) | yes: hand-built story conflict record |
 
 Top five M3 gaps: (1) the engine core P1, without which no GC scenario gets its

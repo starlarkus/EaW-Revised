@@ -1166,6 +1166,142 @@ void counters_in_the_game_checkpoint() {
     expect(earlier.session.story_engine()->state().counters.empty(), "a save without the tail loads with no counters");
 }
 
+// ---- WST-108..111: story speech ----------------------------------------------------------------------------------
+
+st::Config speech_table() {
+    st::Config config;
+    config.speech = {{"LINE_A", "Line_A"}, {"LINE_B", "Line_B"}, {"LINE_C", "Line_C"}, {"LINE_D", "Line_D"}};
+    return config;
+}
+
+// The engine's queue: unknown names queue nothing, a known one keeps the table's spelling, only the front line finishes, a kill
+// takes every line and is counted, and STORY_SPEECH_DONE fires the events that list the finished name (case-insensitive).
+void speech_queue() {
+    const auto plots = [] {
+        return std::vector<st::SubPlotDef>{sub("S.xml", 1, {make("DONE_A", "STORY_SPEECH_DONE", {"line_a"}), trig("AFTER_A", {{"DONE_A"}}, "CREDITS", {"1"}),
+            make("DONE_B", "STORY_SPEECH_DONE", {"other", "LINE_B"})})};
+    };
+    auto e = engine(plots(), speech_table());
+    for (const auto& row : e.unavailable()) expect(row.what != "STORY_SPEECH_DONE", "WST-109 STORY_SPEECH_DONE has an evaluator");
+    const auto untouched = e.digest();
+    expect(!e.queue_speech(1, "Line_X") && e.speech() == st::SpeechQueue{} && e.digest() == untouched,
+        "WST-108 an unknown speech name queues nothing and changes nothing");
+    const auto a = e.queue_speech(1, "line_a");
+    const auto b = e.queue_speech(2, "LINE_B");
+    expect(a && b && a->line == 1 && a->owner == 1 && a->name == "Line_A" && b->line == 2 && b->owner == 2 && b->name == "Line_B",
+        "WST-108 a known name is queued as the table writes it, with increasing ids and the queuing owner");
+    expect(e.digest() != untouched, "the queue joins the plot digest");
+    expect(!e.finish_speech(2) && e.speech().lines.size() == 2, "WST-109 only the front line can finish");
+    const auto finished = e.finish_speech(1);
+    expect(finished && finished->name == "Line_A" && e.speech().lines.size() == 1 && !e.finish_speech(1), "the front line finishes once");
+    take(e.notify(std::nullopt, st::TextNotice{st::Text::speech_done, finished->name, std::nullopt}));
+    expect(names(e.take_triggered()) == Names{"AFTER_A"} && e.triggered("S.xml", "DONE_A") && !e.triggered("S.xml", "DONE_B"),
+        "WST-109/111 the finished name fires the events that list it, case-insensitively, and no other");
+    const auto killed = e.kill_speech();
+    expect(killed.size() == 1 && killed.front().line == 2 && e.speech().lines.empty() && e.speech().kills == 1 && e.speech().issued == 2,
+        "WST-74 a kill takes every queued line and is counted");
+    expect(e.kill_speech().empty() && e.speech().kills == 2, "a kill of an empty queue takes nothing and is still counted");
+    static_cast<void>(e.queue_speech(1, "Line_C"));
+    auto other = engine(plots(), speech_table());
+    take(other.restore(e.state()));
+    expect(other.speech() == e.speech() && other.digest() == e.digest(), "WST-110 the queue comes back from a save");
+    auto broken = e.state();
+    broken.speech.lines = {{3, 1, "Line_C"}, {3, 1, "Line_D"}};
+    expect(!other.restore(broken), "saved lines need increasing ids");
+    broken.speech.lines = {{4, 1, "Line_C"}};
+    expect(!other.restore(broken), "a saved line cannot be newer than the last id issued");
+}
+
+// The session: SPEECH and MULTIMEDIA queue story lines, the StorySpeechDone order finishes the front one at the agreed tick, and
+// a kill reports every queued line done, running the rewards that triggers before the new line is queued (WST-74).
+void speech_in_the_session() {
+    const auto plots = [] {
+        const auto said = [](const char* name, const char* type, std::vector<std::string> p1, const char* reward, const char* line) {
+            auto e = make(name, type, std::move(p1));
+            e.reward_type = reward;
+            e.reward_params[reward == std::string_view("MULTIMEDIA") ? 7 : 0] = {line};
+            return e;
+        };
+        auto multimedia = said("DONE_A", "STORY_SPEECH_DONE", {"Line_A"}, "MULTIMEDIA", "Line_B");
+        multimedia.reward_params[0] = {"TEXT_X"};
+        return std::vector<st::SubPlotDef>{sub("S.xml", 1, {said("CLICK_A", "STORY_CLICK_GUI", {"b_a"}, "SPEECH", "Line_A"), multimedia,
+            said("CLICK_C", "STORY_CLICK_GUI", {"b_c"}, "SPEECH", "Line_C"), said("DONE_B", "STORY_SPEECH_DONE", {"line_b"}, "SPEECH", "Line_D"),
+            make("DONE_D", "STORY_SPEECH_DONE", {"LINE_D"}), make("DONE_C", "STORY_SPEECH_DONE", {"LINE_C"}),
+            said("CLICK_X", "STORY_CLICK_GUI", {"b_x"}, "SPEECH", "Unknown_Line")})};
+    };
+    const gc::CommandPayload done = gc::StorySpeechDone{0x0102030405060708ULL};
+    const auto bytes = gc::encode_payload(done);
+    expect(gc::layer_of(done) == gc::CommandLayer::session && gc::opcode_of(done) == gc::session_opcodes::story_speech_done
+        && bytes.size() == 8 && gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_speech_done, bytes) == std::optional(done),
+        "StorySpeechDone is a session command carrying the line id");
+    auto trailing = bytes; trailing.push_back(0);
+    expect(!gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_speech_done, trailing)
+        && !gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_speech_done, std::vector<std::uint8_t>(8)),
+        "a trailing byte or line zero is malformed");
+    const auto setup = session_setup();
+    const auto ids = cp::game_identities(setup);
+    const std::vector<st::PlotRecord> records{{1, "p1.xml"}};
+    const auto ids_of = [](const st::Engine& engine) {
+        std::vector<std::uint64_t> out;
+        for (const auto& line : engine.speech().lines) out.push_back(line.line);
+        return out;
+    };
+    const auto text = [](const std::vector<eawr::campaign::GameTick>& ticks, const std::string& id, bool removal) {
+        for (const auto& tick : ticks)
+            for (const auto& row : tick.story_presentation) {
+                const auto* request = std::get_if<st::ConsumerRequest>(&row.payload);
+                if (request && request->consumer == st::Consumer::text && request->reward_name == "SCREEN_TEXT" && row.owner == 1
+                    && request->parameters.size() == 7 && request->parameters[0] == id && (request->parameters[3] == "Remove") == removal) return true;
+            }
+        return false;
+    };
+    std::vector<std::string> finals;
+    for (const unsigned workers : {1U, 4U}) {
+        eawr::platform::ThreadWorkerAdapter executor(workers);
+        auto game = take(eawr::campaign::GameSession::create(setup));
+        take(game.install_story(speech_table(), records, plots()));
+        const auto& engine = *game.story_engine();
+        std::uint64_t sequence{};
+        const auto order = [&](gc::CommandPayload payload) {
+            take(game.submit(gc::GameCommand{{game.completed_tick(), {1}, ++sequence}, std::move(payload)}));
+            std::vector<eawr::campaign::GameTick> ticks;
+            for (int i = 0; i < 2; ++i) ticks.push_back(take(game.step(executor)));
+            return ticks;
+        };
+        order(gc::GuiClick{"b_a"});
+        expect(ids_of(engine) == std::vector<std::uint64_t>{1} && engine.speech().lines.front().name == "Line_A" && engine.speech().kills == 1,
+            "WST-108 SPEECH kills (nothing queued yet) and queues its line");
+        const auto finished = order(gc::StorySpeechDone{1});
+        expect(engine.triggered("S.xml", "DONE_A") && ids_of(engine) == std::vector<std::uint64_t>{2} && engine.speech().lines.front().name == "Line_B",
+            "WST-109 the finished line fires STORY_SPEECH_DONE; MULTIMEDIA speaks parameter 8");
+        expect(text(finished, "TEXT_X", false) && text(finished, "TEXT_SPEECH_Line_A", true),
+            "MULTIMEDIA shows parameter 1's screen text, and the finished line's TEXT_SPEECH_ text is removed");
+        order(gc::GuiClick{"b_c"});
+        expect(engine.triggered("S.xml", "DONE_B") && ids_of(engine) == (std::vector<std::uint64_t>{3, 4})
+            && engine.speech().lines[0].name == "Line_D" && engine.speech().lines[1].name == "Line_C",
+            "WST-74 the killed line's completion runs its reward (Line_D) before the new line (Line_C) is queued");
+        order(gc::StorySpeechDone{2});
+        order(gc::StorySpeechDone{4});
+        expect(ids_of(engine) == (std::vector<std::uint64_t>{3, 4}), "a killed line or one behind the front changes nothing");
+        cp::GameLoadOptions options;
+        options.configure_session = [&](eawr::campaign::GameSession& fresh) { return fresh.install_story(speech_table(), records, plots()); };
+        const auto saved = take(cp::save_game_checkpoint(game, ids));
+        auto restored = take(cp::load_game_checkpoint(saved, ids, options, executor));
+        expect(restored.session.story_engine()->speech() == engine.speech() && restored.session.story_engine()->digest() == engine.digest(),
+            "WST-110 the queued lines come back from the game checkpoint");
+        expect(take(cp::save_game_checkpoint(restored.session, ids)) == saved, "and the restored session saves the same bytes");
+        const auto unknown = order(gc::GuiClick{"b_x"});
+        expect(engine.triggered("S.xml", "DONE_D") && engine.triggered("S.xml", "DONE_C") && engine.speech().lines.empty(),
+            "a kill reports every queued line done, in order");
+        expect(std::any_of(unknown.begin(), unknown.end(), [](const auto& tick) {
+            return std::any_of(tick.diagnostics.begin(), tick.diagnostics.end(), [](const auto& row) {
+                return row.message.find("Unknown_Line is not in the speech table") != std::string::npos; }); }),
+            "WST-108 an unknown speech name is reported and queues nothing");
+        finals.push_back(game.state_sha256());
+    }
+    expect(finals.size() == 2 && finals[0] == finals[1], "1 and 4 workers give equal digests");
+}
+
 // ---- WST-31: arrivals and bounces (#5916 batch 2, part A) ------------------------------------------------------
 
 st::TravelNotice arrival(st::Travel kind, std::string planet, st::Player owner, std::vector<std::string> types,
@@ -1937,7 +2073,7 @@ int case_galactic_story_engine_tests(int argc, char** argv) {
         loader(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
         campaign_story_routes(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
         battle_events(); battle_perpetual_and_classes(); conquest_events(); loss_events(); counters_save_and_digest(); counter_restart_after_lua_edit(); travel_events(); move_events(); hero_moves_per_arrival(); hero_defeat_events(); construct_events();
-        session(); counters_in_the_game_checkpoint(); holocron_goals(); forced_clicks(); story_pause_toggle(); story_hud_requests(); story_lock_release(); story_objectives(); story_goal_rewards(); click_every_control(); session_rewards(); published_story_fault();
+        session(); counters_in_the_game_checkpoint(); speech_queue(); speech_in_the_session(); holocron_goals(); forced_clicks(); story_pause_toggle(); story_hud_requests(); story_lock_release(); story_objectives(); story_goal_rewards(); click_every_control(); session_rewards(); published_story_fault();
     } catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
     return galactic_test::failures ? 1 : 0;
 }

@@ -8,6 +8,7 @@
 #include "eawr/sim/galactic/replay.hpp"
 #include "eawr/sim/galactic/snapshot.hpp"
 #include "eawr/sim/galactic/hero_return.hpp"
+#include "eawr/sim/galactic/story_engine.hpp"
 #include "eawr/sim/galactic/story_goals.hpp"
 #include "eawr/sim/state_hash.hpp"
 #include "eawr/campaign/campaign_switch.hpp"
@@ -516,6 +517,10 @@ public:
     // #5857: true when a STORY_CLICK_GUI event of the loaded plots lists the component (case-insensitive). The HUD
     // raises a GuiClick only for such a component, so a campaign whose plots name no control sends no click command.
     [[nodiscard]] bool story_listens_for_click(std::string_view component) const;
+    // WST-108..110: the story's speech lines as of the last published step (null without plots). The presentation plays them in
+    // order and submits StorySpeechDone for each one that finishes or cannot start; a changed kill count means stop every speech
+    // playing. The same pointer comes back until the lines change.
+    [[nodiscard]] std::shared_ptr<const sim::galactic::story::SpeechQueue> story_speech() const;
     // Returns a conflict-scoped feed. Stale feeds cannot start or command a later child.
     // Readiness belongs to the live pacer; it never enters GameSession's state or replay.
     [[nodiscard]] std::shared_ptr<TacticalFeed> battle_feed(sim::EntityId conflict, sim::galactic::SeatId seat);

@@ -178,6 +178,19 @@ std::vector<std::string> story_unit_names(const StoryPlots& plots) {
     return names;
 }
 
+core::Result<std::map<std::string, std::string>> load_speech_event_names(const vfs::Vfs& files) {
+    auto document = data::load_document(files, "Data/XML/SpeechEvents.xml");
+    if (!document) return core::Result<std::map<std::string, std::string>>::failure(document.error());
+    std::map<std::string, std::string> names;
+    for (const auto& node : document.value().root.children) // every entry of the table is a speech event, whatever its tag
+        for (const auto& attribute : node.attributes)
+            if (same(attribute.name, "Name")) {
+                if (auto name = trimmed(attribute.value); !name.empty()) names.try_emplace(story::upper(name), std::move(name));
+                break;
+            }
+    return core::Result<std::map<std::string, std::string>>::success(std::move(names));
+}
+
 core::Result<StoryPlots> load_story_plots(const vfs::Vfs& files, const data::galactic::GalacticData& data, const CampaignSetupPlan& plan) {
     StoryPlots out;
     const auto* campaign = data.campaign(plan.campaign_name());

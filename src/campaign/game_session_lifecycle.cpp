@@ -633,6 +633,19 @@ core::Result<void> GameSession::process_session_commands(StepContext& tick_conte
                 auto told = impl.story_notice({player, galactic::story::TextNotice{galactic::story::Text::click_gui, click->component, std::nullopt}});
                 if (!told) { impl.failure = told.error(); return core::Result<void>::failure(*impl.failure); }
             }
+        } else if (const auto* spoken = std::get_if<galactic::StorySpeechDone>(&command.payload)) {
+            // WST-109: a seat's presentation finished the front story line. It leaves the queue at the agreed tick on every
+            // peer and its STORY_SPEECH_DONE reaches every plot; the rewards it triggers run in this step's story service. A
+            // line that is no longer at the front was killed meanwhile or reported by another seat first: nothing changes.
+            const auto* issuer = impl.seat(command.key.seat);
+            if (!issuer || !issuer->active || issuer->kind != galactic::SeatKind::human)
+                out.diagnostics.push_back(fail<void>("story speech report from a seat without a presentation").error());
+            else if (impl.story_engine) {
+                if (const auto line = impl.story_engine->finish_speech(spoken->line)) {
+                    auto told = impl.story_speech_done(*line);
+                    if (!told) { impl.failure = told.error(); return core::Result<void>::failure(*impl.failure); }
+                }
+            }
         } else if (const auto* withdraw = std::get_if<galactic::AutoResolveWithdraw>(&command.payload)) {
             const auto* issuer = impl.seat(command.key.seat);
             const auto progress = auto_resolve_progress();
@@ -1653,10 +1666,13 @@ core::Result<std::vector<std::uint8_t>> GameSession::save_checkpoint_state(galac
         // WST-56: Lua edits of plot events, a tail that exists only when something was edited (old bytes otherwise).
         // TRIGGER_AI flags follow it in a second tail; the edit list is then written even when empty.
         // Event counters (WST-32/34/35) follow the flags the same way: the tail grows only for a game that is counting.
-        const bool counting = story && !story->counters.empty();
+        // The speech queue (WST-110) comes last, once a story line was queued or killed.
+        const bool speaking = story && story->speech != galactic::story::SpeechQueue{};
+        const bool counting = story && (!story->counters.empty() || speaking);
         if (story && (!story->edits.empty() || !story->ai_flags.empty() || counting)) out(story->edits);
         if (story && (!story->ai_flags.empty() || counting)) out(story->ai_flags);
         if (counting) out(story->counters);
+        if (speaking) out(story->speech);
         return core::Result<std::vector<std::uint8_t>>::success(std::move(out.bytes));
     } catch (const Invalid& error) { return fail<std::vector<std::uint8_t>>(error.what()); }
 }
@@ -1717,6 +1733,7 @@ core::Result<void> GameSession::load_checkpoint_state(std::span<const std::uint8
         if (story && in.remaining()) in(story->edits); // the optional Lua-edit tail (WST-56)
         if (story && in.remaining()) in(story->ai_flags); // and the optional TRIGGER_AI flag tail
         if (story && in.remaining()) in(story->counters); // and the optional event-counter tail
+        if (story && in.remaining()) in(story->speech); // and the optional speech-queue tail (WST-110)
         if (story) if (auto restored = impl_->story_engine->restore(std::move(*story)); !restored) return restored;
         if (in.remaining() || impl_->tick > galactic::galactic_max_ticks || impl_->world().completed_tick() > impl_->tick
             || (!child && impl_->world().completed_tick() != impl_->tick)

@@ -1036,6 +1036,12 @@ core::Result<void> install_live_conflict_adapters(GameSession& game, const vfs::
         for (const auto& row : story_relations.value().control)
             if (row.allied) story_config.relations[{row.player, row.other}] = sim::galactic::story::Config::Relation::friendly;
     }
+    // WST-108: the speech table that SPEECH and MULTIMEDIA rewards look their speech up in. Without it every speech is unknown.
+    if (!plots.value().subplots.empty()) {
+        if (auto speech = load_speech_event_names(filesystem)) story_config.speech = std::move(speech).value();
+        else plots.value().notes.push_back("Data/XML/SpeechEvents.xml: speech table not loaded (" + speech.error().message
+            + "); story speech never plays or completes (WST-108)");
+    }
     if (auto installed = game.install_story(std::move(story_config), std::move(plots.value().plots),
         std::move(plots.value().subplots), std::move(plots.value().notes)); !installed) return installed;
     // #683 part 2: the galaxy-changing rewards of those plots (WST-40/41/64) and their journal replayer.

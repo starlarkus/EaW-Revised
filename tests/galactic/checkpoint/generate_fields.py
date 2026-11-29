@@ -22,6 +22,7 @@ EXCLUDED = {
         "edits": "serialized as the optional Lua-edit tail after the goals in game_session_lifecycle.cpp (WST-56); absent when nothing was edited",
         "ai_flags": "serialized as the optional TRIGGER_AI flag tail after the Lua edits in game_session_lifecycle.cpp (WST-49); absent when no flag is set",
         "counters": "serialized as the optional event-counter tail after the AI flags in game_session_lifecycle.cpp (WST-32/34/35); absent when no event is part-way through a count",
+        "speech": "serialized as the optional speech-queue tail after the event counters in game_session_lifecycle.cpp (WST-110); absent until a story line is queued or killed",
     },
     "eawr::sim::tactical::QueueEntry": {
         "controller_seat": "serialized and identity-validated by the v4 co-op controller tail in session_state.cpp; disabled policy requires the default value",

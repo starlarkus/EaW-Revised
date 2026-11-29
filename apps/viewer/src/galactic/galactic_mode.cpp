@@ -609,6 +609,28 @@ void GalacticMode::State::submit_gui_click(const std::string& component) {
     ++submitted_orders;
 }
 
+// WST-108..110: the story's speech lines play in the speech queue, and each one that finishes or cannot start goes back to the
+// session as an order, so every peer takes it off the queue at the same tick. Without audio every line ends at once, as a
+// stream that cannot start does.
+void GalacticMode::State::service_story_speech() {
+    if (!game) return;
+    const auto speech = game->story_speech();
+    const sim::SeatId seat{galaxy->local.seat};
+    const auto report = [&](const std::uint64_t line) {
+        game->submit(platform::LiveGameOrder{seat, sim::galactic::StorySpeechDone{line}, {}});
+        ++submitted_orders;
+    };
+    if (!audio) {
+        if (!speech || paused) return; // a story line never finishes during a pause (WST-109)
+        for (const auto& line : speech->lines)
+            if (line.line > story_speech_reported) { story_speech_reported = line.line; report(line.line); }
+        return;
+    }
+    if (speech && speech != story_speech_seen) audio->story_speech(*speech);
+    story_speech_seen = speech;
+    for (const auto line : audio->take_finished_story_lines()) report(line);
+}
+
 void GalacticMode::State::raise_story_click(const std::string& component) {
     // The same rule as the generic press path (CommandPresses): a FORCE_CLICK_GUI press runs the control's action too but
     // raises no story click.
@@ -1648,6 +1670,7 @@ std::optional<int> GalacticMode::process(const double delta) {
         return std::nullopt;
     }
     if (state.audio) state.audio->service(delta, state.camera, state.paused);
+    state.service_story_speech();
     if (state.game && (state.audio || state.approach_label)) {
         const auto events = state.game->galactic_events_after(state.audio_event_cursor, sim::SeatId{state.galaxy->local.seat});
         // WGP-187: notifications can be newer than the frame already drawn.

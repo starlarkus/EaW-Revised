@@ -214,8 +214,9 @@ namespace {
 
 // The engine's queue is applied only here, at the end of the galaxy step's story service, never from inside a notice
 // (the world is mid-service then). A reward can notify the engine again (a tech change), so the queue is drained until
-// it is empty. A record already refused, or run by the engine itself, is only published.
-core::Result<void> GameSession::Impl::apply_story_rewards() {
+// it is empty. A record already refused, or run by the engine itself, is only published. `depth` counts the speech kills
+// this drain runs inside (story_speech_request).
+core::Result<void> GameSession::Impl::apply_story_rewards(const unsigned depth) {
     constexpr unsigned max_rounds = 64;
     for (unsigned round = 0; round < max_rounds; ++round) {
         if (auto forwarded = forward_story_calls(); !forwarded) return forwarded;
@@ -241,6 +242,11 @@ core::Result<void> GameSession::Impl::apply_story_rewards() {
                     declined = !story_goal_request(record); // WST-47/58/68: holocron goal state, applied in a replay too
                 else if (record.reward_type == "FORCE_CLICK_GUI" && galactic::is_pause_control(record.reward_params[0].empty() ? std::string_view{} : std::string_view{record.reward_params[0].front()}))
                     declined = !story_pause_request(record, replaying); // #7826: the session's own clock change, in a replay too
+                else if (record.reward_type == "SPEECH" || record.reward_type == "MULTIMEDIA") {
+                    auto spoken = story_speech_request(record, replaying, depth); // WST-108: the speech queue is story state, in a replay too
+                    if (!spoken) { finish_locks(); return core::Result<void>::failure(spoken.error()); }
+                    declined = !spoken.value();
+                }
                 else if (replaying) record.outcome = "replayed from the native journal";
                 else if (record.reward_type == "LOAD_CAMPAIGN") declined = !campaign_switch_request(record); // WST-95: the host acts on it
                 else if (record.reward_type == "SCREEN_TEXT") declined = !story_text_request(record); // WST-48: the HUD shows the line
@@ -430,6 +436,50 @@ bool GameSession::Impl::story_text_request(galactic::story::Triggered& record) {
     story_presentation.push_back({record.owner, st::ConsumerRequest{st::Consumer::text, "SCREEN_TEXT", std::move(parameters)}});
     record.outcome = "applied";
     return true;
+}
+
+namespace {
+// How many speech kills may nest inside each other's completions before the completions' rewards wait for the enclosing drain.
+constexpr unsigned max_speech_kill_depth = 8;
+} // namespace
+
+// WST-74/108: SPEECH names its speech event in parameter 1. MULTIMEDIA shows the screen text of parameters 1..7 when parameter 1 is
+// set (the SCREEN_TEXT request), then speaks parameter 8, then plays the command-bar movie of parameter 9 (loop flag 10). A speech
+// name first kills the story's queued lines: each one is reported done at once, in queue order, and the rewards each report
+// triggers run before the next report and before the new line is queued, as in the original. The queue is story state, so a
+// replay applies it too; the screen text is local presentation and is not shown again in a replay.
+core::Result<bool> GameSession::Impl::story_speech_request(galactic::story::Triggered& record, const bool replaying, const unsigned depth) {
+    const bool multimedia = record.reward_type == "MULTIMEDIA";
+    const auto name = trimmed_token(record, multimedia ? 7 : 0);
+    if (!multimedia && name.empty()) {
+        record.outcome = "refused: SPEECH needs a speech event name as parameter 1";
+        return core::Result<bool>::success(false);
+    }
+    const auto note = [&](std::string text) { if (story_reported.insert(text).second) story_notes.push_back(std::move(text)); };
+    if (multimedia && !trimmed_token(record, 0).empty() && !replaying) static_cast<void>(story_text_request(record));
+    if (!name.empty()) {
+        for (const auto& line : story_engine->kill_speech()) { // WST-109: each killed line's rewards run before the next line's
+            if (auto done = story_speech_done(line); !done) return core::Result<bool>::failure(done.error());
+            if (depth < max_speech_kill_depth)
+                if (auto applied = apply_story_rewards(depth + 1); !applied) return core::Result<bool>::failure(applied.error());
+        }
+        if (!story_engine->queue_speech(record.owner, name))
+            note(record.reward_type + ": speech event " + name + " is not in the speech table; it never plays or completes (WST-108)");
+    }
+    if (const auto movie = trimmed_token(record, 8); multimedia && !movie.empty())
+        note("MULTIMEDIA: the command-bar movie (parameter 9) has no presenter yet; " + movie + " is not shown");
+    record.outcome = "applied";
+    return core::Result<bool>::success(true);
+}
+
+// WST-109: a story line left the queue (it finished, could not start, or was killed). Its STORY_SPEECH_DONE reaches every plot,
+// then the HUD drops the line's TEXT_SPEECH_<name> screen text (local presentation for the owner's seat).
+core::Result<void> GameSession::Impl::story_speech_done(const galactic::story::SpeechLine& line) {
+    namespace st = galactic::story;
+    if (auto told = story_notice({std::nullopt, st::TextNotice{st::Text::speech_done, line.name, std::nullopt}}); !told) return told;
+    story_presentation.push_back({line.owner, st::ConsumerRequest{st::Consumer::text, "SCREEN_TEXT",
+        {"TEXT_SPEECH_" + line.name, {}, {}, "Remove", {}, {}, {}}}});
+    return core::Result<void>::success();
 }
 
 // WST-49/75: FLASH_GUI (parameter 1 the component name, optional parameter 2 an auxiliary string), LOCK_CONTROLS and

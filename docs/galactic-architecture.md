@@ -385,7 +385,7 @@ winning order. The admission helper does not itself seal ticks or choose battle 
 | Battle choice and vote | session | WGM-44..47 | fight, auto-resolve, multiplayer vote; injected timeout vote |
 | Versus battle team assignment | session | owner requirement, coop GC (legacy EAWR-2013) | non-fighting team's active lead assigns all its active seats to AI-side control, temporary allied control, or read-only spectating; conflict-scoped |
 | Dialog and speech acknowledge | session | WGM-07/47, story walk | single-player waits on speech end; the presentation sends the acknowledgement |
-| Story speech finished, battle-end dialog closed, retry response | session | WST-11, WST-56, WST-59 | typed notification IDs and conflict/host scope; external completion is stamped by the session service |
+| Story speech finished, battle-end dialog closed, retry response | session | WST-11, WST-56, WST-59, WST-109 | typed notification IDs and conflict/host scope; external completion is stamped by the session service. Speech finished is `StorySpeechDone{line}` (opcode 20, provisional): the story line's id, taken off the queue only while it is the front line |
 | Victory retry or continue | session | WGS-31 | |
 | Create fleet and add | galactic | WGM-08 | optional move and land flags (WGM-14) |
 | Add members to fleet | galactic | WGM-09 | |

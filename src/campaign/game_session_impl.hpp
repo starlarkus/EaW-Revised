@@ -96,7 +96,9 @@ public:
     std::shared_ptr<AiControlSwitch> ai_control_switch = std::make_shared<AiControlSwitch>();
     const sim::PartitionExecutor* executor{}; // the running step's, for rewards applied inside it
     std::set<std::string> story_reported;     // refusal texts already published (diagnostics only, never saved)
-    core::Result<void> apply_story_rewards();
+    core::Result<void> apply_story_rewards(unsigned depth = 0);
+    core::Result<bool> story_speech_request(galactic::story::Triggered& record, bool replaying, unsigned depth); // WST-74/108
+    core::Result<void> story_speech_done(const galactic::story::SpeechLine& line); // WST-109
     bool force_click_request(galactic::story::Triggered& record);
     bool story_pause_request(galactic::story::Triggered& record, bool replaying); // #7826
     bool story_hud_request(galactic::story::Triggered& record);

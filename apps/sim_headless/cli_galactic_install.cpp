@@ -540,7 +540,19 @@ int run_installed_campaign(const InstalledCampaignRequest& request) {
         eawr::sim::EntityId answered_conflict{};
         std::optional<cp::CampaignSwitchRequest> campaign_switch; // WST-95: a LOAD_CAMPAIGN reward the plots reached
         std::optional<eawr::platform::LiveAwaitedInput> stalled;
-        std::size_t answered_conflicts = 0;
+        std::size_t answered_conflicts = 0, answered_speech = 0;
+        // WST-109: nothing plays the story's speech here, so its lines end as streams that cannot start do. The front line is
+        // reported at each sample boundary, where the session stands still, so the report lands on the same tick every run.
+        const auto answer_speech = [&](const eawr::platform::LiveGameFrame& frame) {
+            const auto speech = live.value()->story_speech();
+            if (!speech || speech->lines.empty() || !frame.latest) return;
+            for (const auto& seat : frame.latest->seats()) {
+                if (seat.kind != gc::SeatKind::human || !seat.active) continue;
+                live.value()->submit(eawr::platform::LiveGameOrder{seat.seat_id, gc::StorySpeechDone{speech->lines.front().line}, {}});
+                ++answered_speech;
+                return;
+            }
+        };
         for (std::uint64_t target = next_sample(0); reached; target = next_sample(target)) {
             const auto advanced = eawr::platform::advance_unattended(*live.value(), target,
                 std::chrono::duration_cast<std::chrono::milliseconds>(timeout), answered_conflict);
@@ -558,6 +570,7 @@ int run_installed_campaign(const InstalledCampaignRequest& request) {
             if (!eawr::diagnostics::GcMemory::enabled() && goal_reader && request.goals_every && (target % request.goals_every == 0 || target >= request.live_ticks))
                 for (const auto& line : goal_reader()) report.note("live-goals", true, "tick " + std::to_string(target) + " " + line);
             if (target >= request.live_ticks) break;
+            answer_speech(sampled);
         }
         // Join before reading faults so every callback is finished on failure and timeout too.
         live.value()->stop();
@@ -591,6 +604,9 @@ int run_installed_campaign(const InstalledCampaignRequest& request) {
         if (answered_conflicts)
             report.note("live-conflicts", true, "answered " + std::to_string(answered_conflicts)
                 + " conflict choice(s) of the human seat by resolving (no presentation to ask)");
+        if (answered_speech)
+            report.note("live-speech", true, "ended " + std::to_string(answered_speech)
+                + " story speech line(s) at sample boundaries (no presentation plays them)");
         if (failure || !reached || !frame.latest) {
             report.live_failure(failure, reached, timed_out, request.live_ticks, live.value()->completed_tick(),
                 stalled ? stalled->describe() : std::string{});

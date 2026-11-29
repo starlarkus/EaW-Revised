@@ -782,6 +782,7 @@ public:
         // A recovery may follow reverted Lua edits, which do not bump the engine's listener revision: rebuild from scratch.
         click_listeners_.reset();
         refresh_click_listeners();
+        refresh_story_speech();
         const auto snapshot = session_->galaxy().snapshot();
         frame_ = {snapshot, snapshot, Clock::now(), session_->completed_tick(), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, false, {}, {}, {}, {}};
         frame_.summary_hold = session_->battle_summary_hold();
@@ -1177,9 +1178,18 @@ public:
         click_revision_ = revision;
         click_listeners_ = std::make_shared<const std::vector<std::string>>(engine ? engine->click_listeners() : std::vector<std::string>{});
     }
+    // WST-108..110: the story's speech lines for the presentation, which plays them and reports each one finished
+    // (StorySpeechDone). Caller holds mutex_.
+    void refresh_story_speech() {
+        const auto* engine = session_ ? session_->story_engine() : nullptr;
+        if (!engine) { story_speech_.reset(); return; }
+        if (!story_speech_ || *story_speech_ != engine->speech())
+            story_speech_ = std::make_shared<const sim::galactic::story::SpeechQueue>(engine->speech());
+    }
 
     void publish_story_notices(core::Result<campaign::GameTick>& stepped, const galactic::PlayerId observer) {
         refresh_click_listeners();
+        refresh_story_speech();
         // WST-58: unhashed holocron goal requests; the feed also keeps each owner's objective state for a reader that falls behind.
         story_feed_.publish(stepped.value().story_presentation, [this](sim::galactic::story::Player owner) {
             return session_ ? session_->story_goals(owner) : nullptr;
@@ -2177,6 +2187,8 @@ public:
     LiveStoryFeed story_feed_;
     std::uint64_t click_revision_{};
     std::shared_ptr<const std::vector<std::string>> click_listeners_; // upper-cased, sorted; guarded by mutex_
+    // WST-108..110: the story's speech lines as of the last step, replaced only when they change; guarded by mutex_.
+    std::shared_ptr<const sim::galactic::story::SpeechQueue> story_speech_;
     std::vector<galactic::GalacticFeedbackNotice> pending_feedback_; // simulation thread only
     GalacticApproachThrottle approach_throttle_;
     std::map<galactic::PlanetId, galactic::PlayerId> published_owners_;
@@ -2897,6 +2909,10 @@ bool LiveGameSession::story_listens_for_click(const std::string_view component) 
     const std::lock_guard lock(impl_->mutex_);
     if (!impl_->click_listeners_) return false;
     return std::binary_search(impl_->click_listeners_->begin(), impl_->click_listeners_->end(), wanted);
+}
+std::shared_ptr<const sim::galactic::story::SpeechQueue> LiveGameSession::story_speech() const {
+    const std::lock_guard lock(impl_->mutex_);
+    return impl_->story_speech_;
 }
 std::uint64_t LiveGameSession::completed_tick() const { return frame().session_tick; }
 

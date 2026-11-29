@@ -802,6 +802,18 @@ template <> struct Fields<::eawr::sim::galactic::story::EventCounter> {
     }
 };
 
+template <> struct Fields<::eawr::sim::galactic::story::SpeechLine> {
+    template <class A, class T> static void apply(A& a, T& v) {
+        a(v.line, v.owner, v.name);
+    }
+};
+
+template <> struct Fields<::eawr::sim::galactic::story::SpeechQueue> {
+    template <class A, class T> static void apply(A& a, T& v) {
+        a(v.issued, v.kills, v.lines);
+    }
+};
+
 template <> struct Fields<::eawr::sim::galactic::story::SubPlotState> {
     template <class A, class T> static void apply(A& a, T& v) {
         a(v.name, v.owner, v.active, v.events);

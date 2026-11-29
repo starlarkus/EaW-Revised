@@ -1319,6 +1319,10 @@ struct GalacticMode::State final {
 
     std::uint64_t audio_event_cursor{};
     std::uint64_t audio_event_gaps{};
+    // WST-108..110: plays the story's speech lines and reports each finished one to the session.
+    void service_story_speech();
+    std::uint64_t story_speech_reported{}; // without audio: the newest line already reported finished
+    std::shared_ptr<const sim::galactic::story::SpeechQueue> story_speech_seen; // the publication last handed to the audio
     // WGUI-66: the advisor text queue. Urgent lines go to the front and cut the removal delay; ordinary lines append.
     struct AdvisorLine {
         godot::String text;

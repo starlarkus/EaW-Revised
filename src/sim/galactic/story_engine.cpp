@@ -78,8 +78,9 @@ constexpr std::string_view known_rewards[] = {
     "TUTORIAL_PLAYER", "SET_ADVISOR", "PAUSE_GAME", "PAUSE_GALACTIC", "UNPAUSE_GALACTIC", "PAUSE_GALACTIC_GAME",
     "SWITCH_SIDES", "SWITCH_CONTROL", "TRIGGER_AI", "SET_WEATHER", "INFORMATION", "ENABLE_EVENT", "DISABLE_EVENT"};
 
-enum class Kind : std::uint8_t { trigger, elapsed, flag, tech, click, open_corruption, ai_notification, win, lose, conquer, conquer_count,
-    destroy, destroy_base, defeat_hero, enter, move_hero, fleet_bounced, invasion_bounced, construct, construct_level, tactical, pending };
+enum class Kind : std::uint8_t { trigger, elapsed, flag, tech, click, open_corruption, ai_notification, speech_done, win, lose, conquer,
+    conquer_count, destroy, destroy_base, defeat_hero, enter, move_hero, fleet_bounced, invasion_bounced, construct, construct_level, tactical,
+    pending };
 
 Kind kind_of(std::string_view type) noexcept {
     if (type == "STORY_TRIGGER") return Kind::trigger;
@@ -89,6 +90,7 @@ Kind kind_of(std::string_view type) noexcept {
     if (type == "STORY_OPEN_CORRUPTION") return Kind::open_corruption; // WGCH-121
     if (type == "STORY_CLICK_GUI") return Kind::click; // WST-37
     if (type == "STORY_AI_NOTIFICATION") return Kind::ai_notification; // WST-37, WST-55
+    if (type == "STORY_SPEECH_DONE") return Kind::speech_done; // WST-109, WST-111
     if (type == "STORY_WIN_BATTLES") return Kind::win; // WST-35
     if (type == "STORY_LOSE_BATTLES") return Kind::lose;
     if (type == "STORY_CONQUER") return Kind::conquer; // WST-32
@@ -584,7 +586,8 @@ core::Result<void> Engine::Impl::dispatch_tech(std::optional<Player> player, std
 }
 
 // WST-37: a clicked component fires every STORY_CLICK_GUI event of the target player whose Event_Param1 list names it
-// (case-insensitive). Each event follows the ordinary eligibility rules, so a spent one-shot event stays quiet.
+// (case-insensitive). Each event follows the ordinary eligibility rules, so a spent one-shot event stays quiet. WST-111: the
+// same string evaluator serves STORY_SPEECH_DONE (the finished speech's name) and STORY_OPEN_CORRUPTION.
 core::Result<void> Engine::Impl::dispatch_click(std::optional<Player> player, std::string_view component, const Kind kind) {
     const auto wanted = upper(std::string(component));
     for (const auto s : subplot_walk) {
@@ -883,7 +886,7 @@ core::Result<Engine> Engine::create(Config config, std::vector<PlotRecord> plots
                     "evaluated, but the session emits no refused-invasion notice yet: the event cannot fire"});
             else if (index.kind == Kind::pending)
                 impl->unavailable.push_back({defs[s].owner, defs[s].name, def.name, def.type,
-                    "no evaluator yet (the story engine evaluates STORY_TRIGGER, STORY_ELAPSED, STORY_FLAG, STORY_TECH_LEVEL, STORY_CLICK_GUI, STORY_OPEN_CORRUPTION, STORY_AI_NOTIFICATION, STORY_WIN_BATTLES, STORY_LOSE_BATTLES, STORY_CONQUER, STORY_CONQUER_COUNT, STORY_DESTROY, STORY_DESTROY_BASE, STORY_DEFEAT_HERO, STORY_ENTER, STORY_MOVE, STORY_FLEET_BOUNCED, STORY_INVASION_BOUNCED, STORY_CONSTRUCT and STORY_CONSTRUCT_LEVEL)"});
+                    "no evaluator yet (the story engine evaluates STORY_TRIGGER, STORY_ELAPSED, STORY_FLAG, STORY_TECH_LEVEL, STORY_CLICK_GUI, STORY_OPEN_CORRUPTION, STORY_AI_NOTIFICATION, STORY_SPEECH_DONE, STORY_WIN_BATTLES, STORY_LOSE_BATTLES, STORY_CONQUER, STORY_CONQUER_COUNT, STORY_DESTROY, STORY_DESTROY_BASE, STORY_DEFEAT_HERO, STORY_ENTER, STORY_MOVE, STORY_FLEET_BOUNCED, STORY_INVASION_BOUNCED, STORY_CONSTRUCT and STORY_CONSTRUCT_LEVEL)"});
             if (tactical_reward_type(def.reward_type))
                 impl->unavailable.push_back({defs[s].owner, defs[s].name, def.name, def.reward_type, std::string(land_battle_refusal)});
             else if (!def.reward_type.empty() && std::find(std::begin(known_rewards), std::end(known_rewards), def.reward_type) == std::end(known_rewards))
@@ -919,6 +922,8 @@ core::Result<void> Engine::notify(std::optional<Player> player, const Payload& p
         return impl_->dispatch_click(player, text->text);
     if (const auto* text = std::get_if<TextNotice>(&payload); text && text->kind == Text::ai_notification) // WST-37, WST-55
         return impl_->dispatch_ai_notification(player, *text);
+    if (const auto* text = std::get_if<TextNotice>(&payload); text && text->kind == Text::speech_done) // WST-109
+        return impl_->dispatch_click(player, text->text, Kind::speech_done);
     if (const auto* battle = std::get_if<BattleNotice>(&payload)) return impl_->dispatch_battle(player, *battle); // WST-35
     if (const auto* conquest = std::get_if<ConquestNotice>(&payload)) return impl_->dispatch_conquest(player, *conquest); // WST-32
     if (std::holds_alternative<ConquestCountNotice>(payload)) return impl_->dispatch_conquest_count(player);
@@ -945,6 +950,31 @@ std::vector<std::string> Engine::click_listeners() const {
                 for (const auto& name : impl_->defs[s].events[e].params[0]) names.insert(upper(name));
     return {names.begin(), names.end()};
 }
+// WST-74/108: a kill empties the queue, whether or not it held a line, and is counted so the presentation stops its own speech.
+std::vector<SpeechLine> Engine::kill_speech() {
+    auto& speech = impl_->state.speech;
+    ++speech.kills;
+    impl_->touch();
+    return std::exchange(speech.lines, {});
+}
+std::optional<SpeechLine> Engine::queue_speech(const Player owner, const std::string_view name) {
+    const auto known = impl_->config.speech.find(upper(name));
+    if (known == impl_->config.speech.end()) return std::nullopt;
+    auto& speech = impl_->state.speech;
+    speech.lines.push_back({++speech.issued, owner, known->second});
+    impl_->touch();
+    return speech.lines.back();
+}
+// WST-109: only the front line plays, so only it can finish. A line that was killed meanwhile was already reported done.
+std::optional<SpeechLine> Engine::finish_speech(const std::uint64_t line) {
+    auto& lines = impl_->state.speech.lines;
+    if (lines.empty() || lines.front().line != line) return std::nullopt;
+    auto finished = std::move(lines.front());
+    lines.erase(lines.begin());
+    impl_->touch();
+    return finished;
+}
+const SpeechQueue& Engine::speech() const noexcept { return impl_->state.speech; }
 std::vector<Triggered> Engine::take_triggered() { return std::exchange(impl_->queue, {}); }
 std::vector<ScriptCall> Engine::take_script_calls() { return std::exchange(impl_->script_calls, {}); }
 const State& Engine::state() const noexcept { return impl_->state; }
@@ -1049,6 +1079,12 @@ core::Result<void> Engine::restore(State saved) {
         if (!e || !counting(impl.index[*s][*e].kind)) return invalid("saved event counter names an event that does not count: " + row.subplot + " " + row.event);
         if (row.values.empty() || row.values.size() > token_slots_event * 64) return invalid("saved event counter has no values");
     }
+    std::uint64_t previous_line = 0;
+    for (const auto& line : saved.speech.lines) {
+        if (line.line <= previous_line || line.line > saved.speech.issued || line.name.empty())
+            return invalid("saved speech lines need increasing ids up to the last one issued and a name");
+        previous_line = line.line;
+    }
     // Lua edits: the loaded definitions first, then the saved rows over them.
     // Transactional: a failing row puts the definitions, the originals and the edit rows back as they were.
     auto defs_backup = impl.defs;
@@ -1082,10 +1118,12 @@ const std::string& Engine::digest() const {
         Writer out;
         constexpr std::string_view domain = "eawr-story-engine-v1";
         out(std::string(domain), kept);
-        const bool counted = !kept.counters.empty();
+        const bool spoken = kept.speech != SpeechQueue{};
+        const bool counted = !kept.counters.empty() || spoken;
         if (!kept.edits.empty() || !kept.ai_flags.empty() || counted) out(kept.edits); // an unedited game keeps its old digest
         if (!kept.ai_flags.empty() || counted) out(kept.ai_flags);
         if (counted) out(kept.counters);
+        if (spoken) out(kept.speech);
         impl_->digest_cache = core::sha256_hex(out.bytes);
         impl_->digest_dirty = false;
     }

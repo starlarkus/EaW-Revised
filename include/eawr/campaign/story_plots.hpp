@@ -6,6 +6,7 @@
 #include "eawr/sim/galactic/story_engine.hpp"
 #include "eawr/vfs/vfs_fwd.hpp"
 
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,6 +28,10 @@ core::Result<void> load_story_plot(const vfs::Vfs&, sim::galactic::story::Player
 // The unit types the plots create (SPAWN_HERO, UNIQUE_UNIT; reward parameter 1), in first-use order without repeats (#683).
 // Setup binds them into the creation inputs so a plot can place them whenever it fires (WST-40).
 [[nodiscard]] std::vector<std::string> story_unit_names(const StoryPlots&);
+
+// WST-108: the speech table (Data/XML/SpeechEvents.xml) for SPEECH and MULTIMEDIA rewards: every entry's Name, upper-cased ->
+// as written. A repeated name keeps its first entry. Fails only when the table cannot be read.
+[[nodiscard]] core::Result<std::map<std::string, std::string>> load_speech_event_names(const vfs::Vfs&);
 
 // WGS-07: for each active player, the campaign's `*_Story_Name` that matches the player's side
 // (GameConstants Good/Evil/Corrupt_Side_Name -> Rebel/Empire/Underworld plot), in that order.

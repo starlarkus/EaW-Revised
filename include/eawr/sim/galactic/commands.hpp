@@ -45,7 +45,8 @@ inline constexpr std::uint16_t invasion_accept = 16; // coordinator-reserved, GC
 inline constexpr std::uint16_t gui_click = 17; // WST-37: a clicked HUD component raised as a story event (provisional number, coordinator to confirm)
 inline constexpr std::uint16_t corruption_dialog_opened = 18; // WGCH-121
 inline constexpr std::uint16_t seat_admit = 19; // #7869: a human seat joins a loaded save (load prologue only; GC lane 2026-11-18)
-inline constexpr std::uint16_t first_reserved = 20;
+inline constexpr std::uint16_t story_speech_done = 20; // WST-109: a story speech line finished (provisional number, coordinator to confirm)
+inline constexpr std::uint16_t first_reserved = 21;
 inline constexpr std::uint16_t last_reserved = 61;
 inline constexpr std::uint16_t debug_set_planet_owner = 62;
 inline constexpr std::uint16_t debug_set_fleet_orbit = 63;
@@ -325,6 +326,13 @@ struct GuiClick {
     std::string component;
     friend bool operator==(const GuiClick&, const GuiClick&) = default;
 };
+// WST-109: the presentation's report that a story speech line (story::SpeechLine::line) finished playing or could not start.
+// Every peer decides it at the agreed tick: the line leaves the queue only while it is still the front one, so a report for a
+// line that was killed meanwhile, or that another seat reported first, changes nothing.
+struct StorySpeechDone {
+    std::uint64_t line{};
+    friend bool operator==(const StorySpeechDone&, const StorySpeechDone&) = default;
+};
 
 struct PrepareBlackMarket {
     EntityId buyer{};
@@ -390,7 +398,8 @@ using CommandPayload =
         SaveRequest, PostLoadFixup, SeatAdmit, CreateFleet, AddFleetMembers, RemoveFleetMembers, MergeFleets, SetFleetOrbitSlot,
         ProductionCommand, SellObject, SeatLeave, SeatRejoin, JoinBattleSide, RecheckOrbit, MoveFleet, LandFleet, BattleChoice, AutoResolveWithdraw, ObserverCommand,
         PrepareBlackMarket, BuyBlackMarket, PrepareGalacticAbility, ExecutePreparedAbility, CancelGalacticAbility,
-        LaunchFromSurface, LaunchFleet, TransferSurface, SetFleetPathfinder, TransferFleetMembers, BattleSummaryAcknowledge, InvasionAccept, DeployGroundAbility, SetGroundLayout, LandUnits, GuiClick, CorruptionDialogOpened>;
+        LaunchFromSurface, LaunchFleet, TransferSurface, SetFleetPathfinder, TransferFleetMembers, BattleSummaryAcknowledge, InvasionAccept, DeployGroundAbility, SetGroundLayout, LandUnits, GuiClick, CorruptionDialogOpened,
+        StorySpeechDone>;
 
 struct CommandOrderKey {
     std::uint64_t tick{};

@@ -124,6 +124,20 @@ struct SubPlotState {
     bool active{};
     std::vector<EventState> events;
 };
+// WST-108..110: one story line in the speech queue that every speech shares. Only the lines a story reward queues are kept
+// here, in queue order; the presentation plays them (the front one first) and reports each one finished by its id.
+struct SpeechLine {
+    std::uint64_t line{}; // 1, 2, ... in the order the lines were queued
+    Player owner{};       // the plot owner whose reward queued it
+    std::string name;     // as the speech table writes it
+    friend bool operator==(const SpeechLine&, const SpeechLine&) = default;
+};
+struct SpeechQueue {
+    std::uint64_t issued{}; // the id of the last line queued
+    std::uint64_t kills{};  // kills so far: a change tells the presentation to stop every speech it is playing (WST-74)
+    std::vector<SpeechLine> lines;
+    friend bool operator==(const SpeechQueue&, const SpeechQueue&) = default;
+};
 // WST-56: what a Lua event object (Get_Story_Plot(file).Get_Event(name)) changed in one event. Indices are
 // 0-based (Event_Param1 = 0). The definitions stay as loaded; these rows are applied over them and travel in
 // the checkpoint tail only when present (an unedited game has the old bytes).
@@ -149,6 +163,8 @@ struct State {
     std::vector<AiFlag> ai_flags;
     // Counting events in progress (WST-32/34/35), sorted; saved after the AI flags only when present.
     std::vector<EventCounter> counters;
+    // The story's speech lines (WST-108..110); saved after the counters only once a line was queued or a kill ran.
+    SpeechQueue speech;
 };
 
 // One Lua request on a plot, as plain ordered data (ids are names, never pointers). `subplot` is the file name as
@@ -201,6 +217,9 @@ struct Config {
     // The players never change side in stock data, so this is read once at install.
     enum class Relation : std::uint8_t { friendly, enemy };
     std::map<std::pair<Player, Player>, Relation> relations;
+    // WST-108: the speech table (SpeechEvents.xml), upper-cased name -> the name as the table writes it. A name the table does
+    // not hold is never queued.
+    std::map<std::string, std::string> speech;
 };
 
 class Engine final {
@@ -213,8 +232,8 @@ public:
 
     // WST-13/14: deliver one game notification. `player` names the dispatch target (only that
     // player's sub-plots), absence broadcasts. Evaluated: the elapsed notice (same as service), tech level (WST-33),
-    // click and AI notifications (WST-37), battles won or lost (WST-35), conquest and its count (WST-32), losses
-    // (WST-34). Other kinds have no evaluator yet and are ignored.
+    // click and AI notifications (WST-37), finished speech (WST-109), battles won or lost (WST-35), conquest and its count
+    // (WST-32), losses (WST-34). Other kinds have no evaluator yet and are ignored.
     [[nodiscard]] core::Result<void> notify(std::optional<Player> player, const Payload& payload);
     // WST-11: one story service. Sends the elapsed notice with the mode time, then polls the flag
     // events of every active sub-plot in table order.
@@ -224,6 +243,14 @@ public:
     // The revision changes when a Lua edit of Event_Param1 can have changed the list.
     [[nodiscard]] std::vector<std::string> click_listeners() const;
     [[nodiscard]] std::uint64_t click_listener_revision() const noexcept;
+    // WST-108..110: the story speech queue. `kill_speech` empties it and returns the killed lines in queue order; the caller
+    // sends each one's STORY_SPEECH_DONE (a TextNotice of kind speech_done) before it queues anything new. `queue_speech`
+    // appends a line when the speech table holds the name (case-insensitive) and returns it; an unknown name queues nothing.
+    // `finish_speech` removes the front line when it has this id and returns it; any other id changes nothing.
+    [[nodiscard]] std::vector<SpeechLine> kill_speech();
+    [[nodiscard]] std::optional<SpeechLine> queue_speech(Player owner, std::string_view name);
+    [[nodiscard]] std::optional<SpeechLine> finish_speech(std::uint64_t line);
+    [[nodiscard]] const SpeechQueue& speech() const noexcept;
     // The triggers since the last call, in order.
     [[nodiscard]] std::vector<Triggered> take_triggered();
     // The Lua callbacks the triggers since the last call asked for, in trigger order (WST-20 (3)).

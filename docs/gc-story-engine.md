@@ -69,6 +69,30 @@ engine keeps its definitions and saved state in document order and visits them i
 change. `story::event_order` in `include/eawr/sim/galactic/story_engine.hpp` names the rule; `EventOrder::document` is the
 earlier interim order.
 
+## Story speech (WST-108..111)
+
+The original plays speech on its real-time loop and tells the story when a line ends; a lockstep game needs that moment
+to be an agreed tick. So the story keeps its own lines and the presentation reports their end as an order.
+
+- **Queue.** `Engine::queue_speech` appends a line (an id, the owner whose reward queued it, the name as the speech table
+  writes it) when the speech table holds the name; `kill_speech` takes every line and counts the kill; `finish_speech` takes
+  the front line when it has the reported id. The table comes from `Data/XML/SpeechEvents.xml`
+  (`campaign::load_speech_event_names`), loaded when a campaign installs plots. The queue (`State::speech`) is saved as a
+  checkpoint tail after the event counters and folded into the digest, both only once a line was queued or killed, so
+  games without story speech keep their bytes and hashes.
+- **Rewards.** The session applies `SPEECH` and `MULTIMEDIA` before the replay check, because the queue is story state.
+  A named speech kills first: each killed line sends `STORY_SPEECH_DONE` and the rewards it triggers are applied at once
+  (a nested drain, at most eight kills deep), and only then is the new line queued. `MULTIMEDIA` sends its screen text as
+  the `SCREEN_TEXT` request (not in a replay). An unknown speech name and the command-bar movie (parameter 9, no presenter
+  yet) are reported once as story notes.
+- **Completion.** `StorySpeechDone{line}` (session opcode 20, provisional) comes from a human seat's presentation. At its tick
+  the line leaves the queue if it is still the front one; its `STORY_SPEECH_DONE` goes to every plot (the string evaluator
+  of `STORY_CLICK_GUI`), and the owner's HUD drops the `TEXT_SPEECH_<name>` text. Anything else is stale and changes nothing.
+- **Presentation.** `LiveGameSession::story_speech()` publishes the queue after each step. The viewer's galactic audio queues
+  new lines in its speech FIFO with their ids, stops all speech when the kill count changes, and reports each story line that
+  finishes, cannot start or has no speech event; a viewer without audio reports each line at once, except while paused.
+  The headless tool reports the front line at each sample boundary.
+
 ## Seams
 
 - **Land and tactical events and rewards** (`STORY_LAND_TACTICAL`, `STORY_TACTICAL_DESTROY`, `STORY_LAND_ON`, `STORY_DEPLOY`,
@@ -117,7 +141,7 @@ earlier interim order.
   (abilities, planet ruins, script despawns) are not announced; `STORY_ACCUMULATE` has no emitter, the credit hook is single
   owner (the AI's) and a general credit-change notice does not exist: WST-U18.
 - **Later evaluators.** The galactic event types of WST-31..39 not named above (accumulate, retreat and victory,
-  corruption, speech, view) are listed in `Engine::unavailable()` as "no evaluator yet".
+  corruption, generic notices, view) are listed in `Engine::unavailable()` as "no evaluator yet".
 - **Lua.** `Lua_Script` names are stored with their sub-plot; the `Story_Event_Trigger` callback of WST-20 step 3 and the
   story Lua service of WST-54 belong to the Lua story host.
 - **Graph rewards (WST-102..106).** `SET_FLAG`, `INCREMENT_FLAG`, `DISABLE_STORY_EVENT` and `DISABLE_BRANCH` without their
