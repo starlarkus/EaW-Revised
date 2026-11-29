@@ -1,7 +1,9 @@
 #include "../support/env.hpp"
 #include "../support/result.hpp"
 #include "../support/temp_dir.hpp"
+#include "../presentation/galactic/stock_hero_place.hpp"
 #include "galactic_support.hpp"
+#include "galactic/map_input.hpp"
 #include "eawr/campaign/live_conflict.hpp"
 #include "eawr/campaign/live_setup.hpp"
 #include "eawr/campaign/setup.hpp"
@@ -13,6 +15,7 @@
 #include "eawr/vfs/vfs.hpp"
 
 #include <algorithm>
+#include <map>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -27,11 +30,15 @@
 // runs the mission's plot and Lua script, and its end hands the plot's flags back and closes the battle-end screen for the
 // galactic plots. The test overlays the campaign's main plot with a few events of its own and starts Tyber Zann at Yavin
 // (both read from the installed data at run time and rewritten in a temporary folder), so no movement has to be driven.
+// The walk then plays the unchanged campaign as a player would, from its start through the corruption tutorial to its first
+// space mission (Mandalore's piracy mission) and on to the Yavin mission.
 namespace {
 namespace st = eawr::sim::galactic::story;
 namespace cp = eawr::campaign;
 namespace gc = eawr::sim::galactic;
 namespace tt = eawr::sim::tactical;
+namespace view = eawr::viewer::galactic;
+using eawr::testing::galactic::find_hero_place;
 using eawr::testing::must;
 using galactic_test::expect;
 
@@ -212,12 +219,245 @@ void story_battle(bool tiny) {
         expect(seen("ADD_OBJECTIVE"), "WST-55: the mission script's Story_Event reaches the plot (its objectives appear)");
     }
 }
+
+// The Mandalore piracy mission's plot, replaced by one that wins after three seconds, so the walk can go on past it.
+std::vector<eawr::vfs::MountSpec> piracy_overlay(const Overlay& folder) {
+    std::filesystem::create_directories(folder.directory / "xml");
+    write_text(folder.directory / "xml" / "story_plots_underworld_mandalore_piracy_story.xml", "<?xml version=\"1.0\" ?>\n<Story_Mode_Plots>\n"
+        "\t<Active_Plot>Story_Underworld_Mandalore_Piracy_Story.xml</Active_Plot>\n</Story_Mode_Plots>\n");
+    write_text(folder.directory / "xml" / "story_underworld_mandalore_piracy_story.xml", "<?xml version=\"1.0\" ?>\n<Story>\n"
+        + event("Tiny_Begin", "STORY_ELAPSED", {"0"}, "ENABLE_VICTORY", {"0"})
+        + event("Tiny_Win", "STORY_ELAPSED", {"3"}, "VICTORY", {"Underworld"})
+        + "</Story>\n");
+    auto layered = base_mounts();
+    layered.insert(layered.begin(), {"story-walk-overlay", folder.directory, "data", {}});
+    return layered;
+}
+
+std::vector<view::InputPlanet> input_planets(const gc::GalacticSnapshot& snapshot) {
+    std::vector<view::InputPlanet> result;
+    for (const auto& planet : snapshot.planets()) result.push_back({planet.id, {}, planet.owner, true});
+    return result;
+}
+
+// The local player's side of the session: every order goes in as the viewer sends it; story speech ends as soon as it starts,
+// a battle prompt is answered (Fight for a forced battle, otherwise Resolve) and a battle summary is acknowledged.
+struct Walk {
+    Walk(cp::GameSession& session, gc::SeatId local, gc::PlayerId owner, const eawr::platform::ThreadWorkerAdapter& workers)
+        : game(session), seat(local), player(owner), executor(workers) {}
+    cp::GameSession& game;
+    gc::SeatId seat;
+    gc::PlayerId player;
+    const eawr::platform::ThreadWorkerAdapter& executor;
+    std::map<std::string, gc::PlanetId> planets;
+    std::map<std::string, gc::TypeId> types;
+    std::uint64_t sequence{};
+    eawr::sim::EntityId answered{}, acknowledged{};
+    std::vector<std::string> refused, presented, battles;
+    std::optional<cp::BattleResult> result;
+    std::uint64_t battle_ticks{};
+
+    void submit(gc::CommandPayload payload) { must(game.submit({{game.completed_tick(), seat, ++sequence}, std::move(payload)})); }
+    [[nodiscard]] std::shared_ptr<const gc::GalacticSnapshot> snapshot() const { return game.galaxy().snapshot(); }
+    [[nodiscard]] bool reached(std::string_view name) const { return game.story_engine()->triggered(plot_name, name); }
+    void step() {
+        if (const auto& lines = game.story_engine()->speech().lines; !lines.empty()) submit(gc::StorySpeechDone{lines.front().line});
+        if (const auto pending = game.pending_conflict_view(seat); pending && pending->choice_ready && pending->conflict.id != answered) {
+            answered = pending->conflict.id;
+            battles.push_back("battle at planet " + std::to_string(pending->conflict.planet) + (pending->arbitration.forced_tactical ? " (forced)" : ""));
+            submit(gc::BattleChoice{answered, pending->arbitration.forced_tactical});
+        }
+        if (const auto hold = game.battle_summary_hold(); hold && hold != acknowledged) {
+            acknowledged = hold;
+            submit(gc::BattleSummaryAcknowledge{hold});
+        }
+        const auto tick = must(game.step(executor));
+        for (const auto& row : tick.story_triggers)
+            if (row.outcome.starts_with("refused") && row.outcome.find("no live owner yet") == std::string::npos)
+                refused.push_back(row.subplot + " / " + row.event + ": " + row.outcome);
+        if (tick.galaxy) for (const auto& event : tick.galaxy->events())
+            if (event.kind == gc::GalacticEventKind::command_rejected && event.producer == seat)
+                refused.push_back("order at tick " + std::to_string(event.tick) + ": " + std::string(gc::to_string(event.reason))
+                    + " subject=" + std::to_string(event.subject));
+        for (const auto& command : tick.battle_presentation)
+            if (command.verb == cp::verb_story_presentation && !command.arguments.empty())
+                if (const auto* type = std::get_if<std::string>(&command.arguments[0].data)) presented.push_back(*type);
+        if (game.battle()) ++battle_ticks;
+        if (tick.result) result = tick.result;
+    }
+    template <class Done> bool until(Done done, int limit, const std::string& what) {
+        for (int i = 0; i < limit && !done(); ++i) step();
+        const bool ok = done();
+        expect(ok, "the walk reaches: " + what);
+        if (!ok) std::cerr << "  stopped at tick " << game.completed_tick() << '\n';
+        return ok;
+    }
+    bool event(std::string_view name, int limit = 20000) { return until([&] { return reached(name); }, limit, std::string(name)); }
+    [[nodiscard]] std::optional<eawr::testing::galactic::HeroPlace> place(std::string_view type) const {
+        return find_hero_place(*snapshot(), player, types.at(std::string(type)));
+    }
+    // Where the player's objects of `type` are: each one's fleet, or the object a player drags off a planet's surface.
+    struct Holder { eawr::sim::EntityId id{}; bool fleet{}, transit{}; gc::PlanetId planet{}; };
+    [[nodiscard]] std::vector<Holder> holders(std::string_view type) const {
+        const auto now = snapshot();
+        const auto actors = now->actor_records();
+        const auto fleets = now->fleets();
+        const auto planet_ids = now->planets();
+        std::vector<Holder> result;
+        for (const auto& actor : actors) {
+            const auto wanted = types.at(std::string(type));
+            if (actor.dead || actor.delete_pending || actor.owner != player || (actor.original_type != wanted && actor.current_type != wanted)) continue;
+            auto id = actor.id;
+            for (std::size_t hops = 0; id && hops <= actors.size(); ++hops) {
+                const auto row = std::find_if(actors.begin(), actors.end(), [&](const auto& other) { return other.id == id; });
+                if (row == actors.end()) break;
+                const auto fleet = std::find_if(fleets.begin(), fleets.end(), [&](const auto& other) { return other.id == row->container; });
+                Holder holder;
+                if (fleet != fleets.end()) holder = {fleet->id, true, fleet->motion.transit.has_value(), fleet->orbit};
+                else if (std::any_of(planet_ids.begin(), planet_ids.end(), [&](const auto& planet) { return planet.id == row->container; }))
+                    holder = {id, false, false, row->container};
+                else { id = row->container; continue; }
+                if (std::none_of(result.begin(), result.end(), [&](const auto& seen) { return seen.id == holder.id; })) result.push_back(holder);
+                break;
+            }
+        }
+        return result;
+    }
+    // A corruption uses up the Saboteur, so each planet needs a new one: bought at Ryloth, then waited for.
+    bool build_saboteur() {
+        submit(gc::ProductionCommand{planets.at("Ryloth"), types.at("Underworld_Saboteur_Team"), gc::ProductionAction::buy, gc::ProductionDomain::ground});
+        return until([&] { return !holders("Underworld_Saboteur").empty(); }, 20000, "a Saboteur is built");
+    }
+    // Every holder of the player's objects of `type` goes to `to`: a fleet moves, a landed one launches in its own fleet.
+    bool send(std::string_view type, std::string_view to_name) {
+        const auto to = planets.at(std::string(to_name));
+        const auto start = holders(type);
+        expect(!start.empty(), std::string(type) + " is on the map");
+        if (start.empty()) return false;
+        const auto now = snapshot();
+        std::map<gc::PlanetId, std::vector<eawr::sim::EntityId>> launches;
+        for (const auto& holder : start) {
+            if (holder.fleet && holder.planet == to) continue;
+            const auto path = view::destination_path(*now, player, holder.planet, to, input_planets(*now), true);
+            expect(path.has_value(), std::string(type) + " has a route to " + std::string(to_name));
+            if (!path) return false;
+            if (holder.fleet) submit(gc::MoveFleet{holder.id, *path, std::nullopt, false, 0});
+            else launches[holder.planet].push_back(holder.id);
+        }
+        for (const auto& [from, units] : launches) {
+            const auto path = view::destination_path(*now, player, from, to, input_planets(*now), true);
+            submit(gc::LaunchFleet{units, *path, std::nullopt, 0});
+        }
+        const auto count = std::count_if(start.begin(), start.end(), [](const auto&) { return true; });
+        return until([&] {
+            const auto at = holders(type);
+            return !at.empty() && static_cast<std::ptrdiff_t>(at.size()) <= count
+                && std::all_of(at.begin(), at.end(), [&](const auto& holder) { return holder.fleet && !holder.transit && holder.planet == to; });
+        }, 20000, std::string(type) + " arrives at " + std::string(to_name));
+    }
+    // The Saboteur's corruption at the planet it orbits: the drop on the planet's own tile, the menu opened as the HUD reports
+    // it, then the menu's order for the choice of `type`.
+    bool corrupt(gc::corruption_fixture::Type type, std::string_view planet_name) {
+        const auto planet = planets.at(std::string(planet_name));
+        const auto where = place("Underworld_Saboteur");
+        const auto& host = game.galaxy().setup().ability_host;
+        if (!where || !host) return false;
+        const auto now = snapshot();
+        const auto tile = view::ability_drop_candidate(*now, player, where->dragged, *host, {}, planet);
+        expect(tile && tile->kind == gc::AbilityKind::corruption, "the Saboteur shows the corruption tile at " + std::string(planet_name));
+        if (!tile || tile->kind != gc::AbilityKind::corruption) return false;
+        submit(gc::PrepareGalacticAbility{tile->actor, planet, gc::AbilityKind::corruption});
+        std::shared_ptr<const gc::GalacticSnapshot> held;
+        const gc::CorruptionMenu* menu{};
+        if (!until([&] { held = snapshot(); menu = held->corruption_menu(); return menu && menu->planet == planet && menu->player == player; },
+                120, "the Corrupt Planet menu at " + std::string(planet_name))) return false;
+        submit(gc::CorruptionDialogOpened{planet});
+        const gc::ObservedCorruptionChoice* chosen{};
+        for (const auto& row : menu->choices) if (row.prepared.choice.type == type) chosen = &row;
+        const bool ready = chosen && chosen->live_prepared && chosen->affordable && chosen->units_satisfied && chosen->missions_satisfied
+            && chosen->planets_satisfied;
+        if (!ready && chosen)
+            std::cerr << "  " << planet_name << ": affordable=" << chosen->affordable << " units=" << chosen->units_satisfied
+                << " (" << chosen->available_units << ") missions=" << chosen->missions_satisfied << " planets=" << chosen->planets_satisfied << '\n';
+        expect(ready, "the corruption choice can be executed at " + std::string(planet_name));
+        if (!ready) return false;
+        submit(gc::ExecutePreparedAbility{*chosen->live_prepared});
+        return true;
+    }
+};
+
+// `tiny`: Mandalore's piracy mission wins by itself (piracy_overlay) and the walk goes on to the Yavin mission; otherwise the
+// stock piracy mission runs for two minutes.
+void story_walk(bool tiny) {
+    const Overlay folder{std::filesystem::current_path() / ("story-walk-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
+    const Installed installed(tiny ? piracy_overlay(folder) : base_mounts());
+    const auto plan = installed.plan();
+    const auto services = must(cp::prepare_live_campaign_services(*installed.files, installed.loaded.catalog, installed.data, installed.types, plan, "Normal_Default"));
+    auto root = must(cp::CampaignRoot::create(plan, services));
+    const auto space = must(cp::prepare_stock_space_entry(*installed.files, installed.loaded.catalog, installed.data, installed.types, *root.plan()));
+    must(cp::configure_live_campaign_conflicts(root, *installed.files, installed.loaded.catalog, installed.data, installed.types, space));
+    eawr::platform::ThreadWorkerAdapter executor(1);
+    gc::SeatId human{};
+    for (const auto& seat : installed.options.seats) if (seat.kind == gc::SeatKind::human) human = seat.seat_id;
+    Walk walk(*root.game(), human, installed.player_of(plan, "Underworld"), executor);
+    for (const auto& location : plan.locations()) if (location.planet) walk.planets.emplace(location.original_type, location.planet->id);
+    for (const auto& binding : plan.type_bindings()) walk.types.emplace(binding.original_type, binding.id);
+    const auto report = [&] {
+        for (const auto& line : walk.refused) std::cerr << "  refused: " << line << '\n';
+        for (const auto& line : walk.battles) std::cerr << "  " << line << '\n';
+    };
+    using Type = gc::corruption_fixture::Type;
+
+    // Mission 1 (land, played as won), then the tutorial asks for a Saboteur.
+    if (!walk.event("UNDERWORLD_CORRUPTION_TUTORIAL_TASK_TEXT_00")) return report();
+    walk.submit(gc::ProductionCommand{walk.planets.at("Ryloth"), walk.types.at("Underworld_Saboteur_Team"), gc::ProductionAction::buy,
+        gc::ProductionDomain::ground});
+    if (!walk.event("BUILD_A_SABOTEUR_00") || !walk.event("UNDERWORLD_CORRUPTION_TUTORIAL_TASK_TEXT_01")) return report();
+    // Honoghr: intimidation needs Urai Fen (anywhere: unit requirements pool the owner's units, WGCH-49); its land mission is
+    // played as won.
+    if (!walk.send("Underworld_Saboteur", "Honoghr_Story")) return report();
+    if (!walk.corrupt(Type::intimidation, "Honoghr_Story")) return report();
+    if (!walk.event("CORRUPT_HONOGHR_M01A") || !walk.event("CORRUPTION_TUT_PLAYER_CLOSES_MISSION_END_SCREEN")
+        || !walk.event("UNDERWORLD_CORRUPTION_TUTORIAL_TASK_TEXT_20")) return report();
+    // Shola: racketeering needs three Disruptor mercenaries, and uses them up.
+    for (int i = 0; i < 3; ++i)
+        walk.submit(gc::ProductionCommand{walk.planets.at("Ryloth"), walk.types.at("Underworld_Disruptor_Merc_Squad"),
+            gc::ProductionAction::buy, gc::ProductionDomain::ground});
+    if (!walk.until([&] { return walk.holders("Underworld_Disruptor_Merc").size() >= 3; }, 20000, "three Disruptor squads are built")
+        || !walk.build_saboteur()) return report();
+    if (!walk.send("Underworld_Saboteur", "Shola") || !walk.corrupt(Type::racketeering, "Shola")) return report();
+    if (!walk.event("CORRUPT_SHOLA_FOR_TUT") || !walk.event("UNDERWORLD_CORRUPTION_TUTORIAL_TASK_TEXT_50")) return report();
+    // Mandalore: piracy needs Tyber Zann, and is a space mission.
+    if (!walk.build_saboteur() || !walk.send("Underworld_Saboteur", "Mandalore_Story")) return report();
+    if (!walk.corrupt(Type::piracy, "Mandalore_Story")) return report();
+    if (!walk.until([&] { return walk.game.battle() != nullptr; }, 3000, "the piracy mission battle starts")) return report();
+    const auto seen = [&](std::string_view type) { return std::find(walk.presented.begin(), walk.presented.end(), type) != walk.presented.end(); };
+    if (!tiny) {
+        walk.until([&] { return walk.battle_ticks > 3600 || walk.game.battle() == nullptr; }, 5000, "two minutes of the piracy mission");
+        expect(walk.game.battle() != nullptr && walk.game.battle()->story_world().victory_waits == 0,
+            "the stock piracy mission runs with its plot and leaves ordinary victory to the battle");
+        expect(seen("ADD_OBJECTIVE"), "the piracy mission's objectives appear");
+        return report();
+    }
+    if (!walk.until([&] { return walk.result.has_value(); }, 3000, "the piracy mission ends")) return report();
+    expect(walk.result->winner == walk.player, "the piracy mission is won");
+    if (!walk.event("CORRUPT_MANDALORE_FOR_TUT") || !walk.event("UNDERWORLD_REVEAL_YAVIN", 40000)) return report();
+    // Yavin: the Tyber's fleet enters and the mission's LINK_TACTICAL starts the story battle.
+    if (!walk.send("Tyber_Zann_Passenger", "Yavin")) {
+        if (!walk.game.battle()) return report();
+    }
+    walk.until([&] { return walk.reached("UNDERWORLD_ACTI_M02_START") && walk.game.battle() != nullptr; }, 3000,
+        "the Yavin mission's battle starts");
+    report();
+}
 } // namespace
 
-int case_galactic_story_battle_stock_tests() {
+int main(int argc, char** argv) {
     try {
-        story_battle(true);
-        story_battle(false);
+        const std::string only = argc > 1 ? argv[1] : "";
+        if (only.empty()) { story_battle(true); story_battle(false); }
+        if (only.empty() || only == "walk") story_walk(true);
+        if (only.empty()) story_walk(false);
     } catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
     return galactic_test::failures ? 1 : 0;
 }

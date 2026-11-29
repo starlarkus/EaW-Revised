@@ -1670,7 +1670,7 @@ core::Result<std::shared_ptr<const platform::PreparedCampaignBattle>> StockSpace
     if (!record.tactical.skirmish) return fail<std::shared_ptr<const platform::PreparedCampaignBattle>>("unresolved presentation scene");
     const auto at = impl_->maps.find(record.tactical.skirmish->map);
     if (at == impl_->maps.end()) return fail<std::shared_ptr<const platform::PreparedCampaignBattle>>("presentation map was not prepared");
-    auto tables = reachable_tables(*at->second.tables, record_roots(*at->second.tables, record), at->second.inputs.placements, true);
+    auto tables = reachable_tables(*at->second.tables, record_roots(*at->second.tables, record, impl_->story_types), at->second.inputs.placements, true);
     if (!tables) return Result::failure(tables.error());
     if (record.tactical.content_identity != units::content_identity(tables.value()))
         return fail<std::shared_ptr<const platform::PreparedCampaignBattle>>("presentation content identity differs");
