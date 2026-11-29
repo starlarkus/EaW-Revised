@@ -130,6 +130,7 @@ core::Result<void> session_detail::Tick::retreat_service() {
     // FS-R02/04, FD-R04: one suffix after object deletion and before income.
     if (pending_retreat_.phase == RetreatPhase::countdown) {
         auto gate = impl_->retreat_gate(pending_retreat_.player); gate.battle_decided = pending_outcome_.has_value();
+        gate.story_blocked = std::binary_search(story_world_.retreat_blocked.begin(), story_world_.retreat_blocked.end(), pending_retreat_.player);
         const auto actors = tick >= pending_retreat_.deadline ? impl_->retreat_actors(&staged) : std::vector<RetreatActor>{};
         service_retreat(impl_->retreat->rules, pending_retreat_, tick, gate, actors);
         if (pending_retreat_.phase == RetreatPhase::escaping) {
@@ -838,6 +839,16 @@ core::Result<void> session_detail::Tick::commands() {
         }
         if (const auto* beacon = std::get_if<BeaconPayload>(&command.payload)) {
             if (auto applied = lanes.apply_beacon(command, beacon, issuer); !applied) return applied;
+            continue;
+        }
+        if (const auto* story = std::get_if<ScriptStoryPayload>(&command.payload)) {
+            // WST-45, WGS-18/32/130: only the runtime of a battle that carries a story issues these, in command order.
+            if (!impl_->setup.story) {
+                diagnostics.push_back(detail::diagnostic(diagnostic_codes::command_rejected,
+                    command_context(command.key) + ": story command in a battle without a story", {}, core::Severity::warning));
+                continue;
+            }
+            story_command(command, *story);
             continue;
         }
         // #530: a buy, cancel or reinforce acts on the issuer's economy.

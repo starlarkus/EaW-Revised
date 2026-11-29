@@ -19,6 +19,7 @@
 #include "eawr/sim/tactical/snapshot.hpp"
 #include "eawr/sim/tactical/tsw.hpp"
 #include "eawr/sim/tactical/types.hpp"
+#include "eawr/sim/tactical/story_battle.hpp"
 #include "eawr/sim/tactical/victory.hpp"
 #include "eawr/sim/tactical/visibility.hpp"
 #include "eawr/sim/world.hpp"
@@ -243,6 +244,8 @@ public:
     // TSW-09/10: the victory hold, the destroyed targets and the planet fact. `tsw_planet_destroyed` is what the
     // galactic side reads into BattleResult::planet_destroyed.
     [[nodiscard]] TswWorld tsw_world() const;
+    // WST-45: the story battle's victory waits, held tests and retreat blocks; empty outside a story battle.
+    [[nodiscard]] const StoryWorld& story_world() const noexcept;
     [[nodiscard]] bool tsw_planet_destroyed() const noexcept;
     // TSW-04: the gate of both requests as it stands now (the conflict exists, its planet stands and may be destroyed, and
     // this battle has not destroyed it). False without a TSW setup. The script readiness call reads it with the phase.

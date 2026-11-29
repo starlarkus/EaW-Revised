@@ -557,7 +557,14 @@ core::Result<HitOutcome> apply_hit(const DurabilityProfile& profile, const Damag
     if (q.error) return core::Result<HitOutcome>::failure(*q.error);
     // DG-11: a hit on a destroyable hardpoint that still has health damages only it; on a
     // destroyed one, nothing; any other hit damages the hull (HD-02, HD-20, HD-21).
+    const auto hull_before = state.hull;
     outcome.damage = apply_damage(profile, state, hit.hardpoint, amount);
+    // Lua Set_Cannot_Be_Killed (retail Apply_Damage): a hit that would kill the object leaves its hull at 1, or at its value
+    // before the hit when that is higher, and the object lives.
+    if (hit.target_cannot_be_killed && state.hull.raw() <= 0) {
+        state.hull = std::max(Fixed::from_raw(Fixed::scale), hull_before);
+        outcome.damage.unit_destroyed = false;
+    }
     if (outcome.damage.destroyed_hardpoint
         && profile.hardpoints[*outcome.damage.destroyed_hardpoint].role == HardpointRole::shield_generator) {
         shield_generators_lost(profile, rules, state, frame);

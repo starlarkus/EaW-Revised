@@ -73,7 +73,8 @@ inline constexpr std::uint8_t opcode_script_hyperspace_in = 47; // Lua Cinematic
 inline constexpr std::uint8_t opcode_script_selectable = 48; // Lua Set_Selectable: flag and zero reserved word
 inline constexpr std::uint8_t opcode_script_suspend_locomotor = 49; // flag and zero reserved word
 inline constexpr std::uint8_t opcode_script_prevent_ai = 50; // Lua Prevent_AI_Usage: flag and zero reserved word
-inline constexpr std::uint8_t max_command_opcode = opcode_script_prevent_ai;
+inline constexpr std::uint8_t opcode_script_story = 51; // WST-45: action | flag << 8, then the player
+inline constexpr std::uint8_t max_command_opcode = opcode_script_story;
 
 [[nodiscard]] core::Diagnostic diagnostic(
     std::string_view code,

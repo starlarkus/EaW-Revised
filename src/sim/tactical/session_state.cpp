@@ -979,6 +979,7 @@ std::vector<std::uint8_t> TacticalSession::Impl::canonical_bytes(const std::span
         { core::tick_profile::Scope section_scope("serial.tactical.finish.section.waypoints"); append_canonical_waypoints_state(bytes, units, counts); }
         { core::tick_profile::Scope section_scope("serial.tactical.finish.section.beacons"); append_canonical_beacons_state(bytes); }
         { core::tick_profile::Scope section_scope("serial.tactical.finish.section.tsw"); append_canonical_tsw_state(bytes); }
+        append_canonical_story_state(bytes);
         { core::tick_profile::Scope section_scope("serial.tactical.finish.section.order_history"); append_canonical_order_history_state(bytes, units, counts); }
         if (land) {
             core::tick_profile::Scope section_scope("serial.tactical.finish.section.land");

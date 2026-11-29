@@ -679,6 +679,7 @@ public:
     void append_canonical_named_locks_state(std::vector<std::uint8_t>& bytes) const;
     void append_canonical_special_weapons_state(std::vector<std::uint8_t>& bytes) const;
     void append_canonical_tsw_state(std::vector<std::uint8_t>& bytes) const;
+    void append_canonical_story_state(std::vector<std::uint8_t>& bytes) const;
     void append_canonical_garrisons_state(std::vector<std::uint8_t>& bytes) const;
     void append_canonical_manual_weapons_state(std::vector<std::uint8_t>& bytes, const std::span<const LiveUnit> units, const CanonicalCounts* counts = nullptr) const;
     void append_canonical_turrets_state(std::vector<std::uint8_t>& bytes, const std::span<const LiveUnit> units, const CanonicalCounts* counts = nullptr) const;

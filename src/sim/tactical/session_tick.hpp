@@ -169,6 +169,15 @@ private:
     // TSW-09: the two victory tests the hold can defer; the destruction hook runs them at once, or records them
     // while a hold is above zero and tsw_release_hold re-runs them in order.
     void tsw_defer_victory(const TswDeferredVictory& test);
+    // WST-45, WGS-18/32/130: the story battle's waits hold the victory tests like the TSW hold; a story wait takes them first.
+    // True when the test was held, by either.
+    bool hold_victory_test(const TswDeferredVictory& test);
+    void run_victory_test(const TswDeferredVictory& test);
+    void story_command(const PlayerCommand& command, const ScriptStoryPayload& story);
+    // WST-45 Set_Cannot_Be_Killed, read by every hit this tick builds.
+    [[nodiscard]] bool unkillable(EntityId id) const noexcept {
+        return std::binary_search(story_world_.unkillable.begin(), story_world_.unkillable.end(), id);
+    }
     void victory_unit_test(PlayerId owner, EntityId unit);
     void victory_leader_test(PlayerId owner, EntityId unit, TswDeferredKind kind);
     core::Result<void> tsw_command(const PlayerCommand& command, const TacticalSuperweaponPayload& payload, PlayerId issuer);
@@ -337,6 +346,7 @@ private:
     std::set<PlayerId> special_disabled_by_hardpoint_;
     std::map<EntityId, TswState> tsw_; // transactional tick copy of the TSW records (TSW-02)
     TswWorld tsw_world_; // transactional tick copy of the victory hold, destroyed targets and planet fact (TSW-09/10)
+    StoryWorld story_world_; // transactional tick copy of the story battle's victory waits and retreat blocks (WST-45)
     NamedAbilityLocks named_ability_locks_;
     std::optional<Impl::RadarRoster> radar_roster_; // copied only on a radar lifecycle change
     bool radar_dirty_{};

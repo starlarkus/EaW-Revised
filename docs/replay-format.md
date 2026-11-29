@@ -387,6 +387,7 @@ reserved (zero) and unit_count uint64 entity IDs, nonzero and strictly increasin
 | 48 | Script selectable (Lua Set_Selectable; OrderKind 41) | uint32 selectable (0 or 1), uint32 reserved (zero); one or more listed units; script host only | 40 + 8n |
 | 49 | Script suspend locomotor (Lua Suspend_Locomotor; OrderKind 43) | uint32 enabled (0 or 1), uint32 reserved (zero); one or more listed units; script host only | 40 + 8n |
 | 50 | Script prevent AI usage (Lua Prevent_AI_Usage; OrderKind 39) | uint32 excluded (0 or 1), uint32 reserved (zero); one or more listed units, a squadron also covering its members; the tactical AI's unit selection skips an excluded unit; script host only | 40 + 8n |
+| 51 | Story battle command (WST-45; OrderKind 44) | uint32 action (1 victory wait, 2 victory release, 3 victory, 4 retreat, 5 cannot be killed) with bit 8 the flag (victory: text suppressed, a 1 s delay instead of 7 s; retreat: blocked; cannot be killed: set), uint32 player (the winner or the retreating player; zero for the others); only action 5 lists units (one or more); only in a battle with tag 21, otherwise refused with a diagnostic; story runtime only | 40 + 8n |
 
 The explicit-facing reinforcement command is an EAWR extension. Its facing drives both the arrival-lane placement sweep and the spawned unit's rotation and flight direction. Each drop carries the local player's chosen value; absence of a wheel choice retains opcodes 11/19 and the player's authored FoC facing, including their existing bytes. A present zero yaw is an explicit choice. Negative yaw and yaw at or above 360 degrees are rejected during command validation.
 
@@ -1518,6 +1519,14 @@ raw values and an int64 yaw raw (degrees); then uint32 conflict flags (bit 0 a p
 destroyed by the super weapon, bit 2 it is already destroyed; bits 1 and 2 require bit 0) and uint32 defender player (zero
 without a conflict, or when the conflict names none). A skirmish records no conflict (flags zero). A battle without such an object
 writes no tag 20 and keeps every other byte.
+
+## Story battle
+
+Tag 21 (`replay_extension_story_battle`) is optional and present only in a story battle, a battle whose story plot holds
+victory waits and retreat blocks (WST-45). Its body is version 1: a uint32 version and nothing else. Such a battle hashes and
+saves its story state as an optional state block (ASCII `STRY`, uint32 version 1, uint32 victory waits, uint64 held-test count
+then per test uint32 kind, uint32 owner, uint64 unit, uint64 blocked-player count then each uint32 player, uint64
+unkillable-unit count then each uint64 unit), placed after the super weapon block. A battle without the tag writes neither and keeps every other byte.
 
 ## Cooperative battle controllers
 

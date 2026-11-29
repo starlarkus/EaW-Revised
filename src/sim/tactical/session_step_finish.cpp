@@ -135,9 +135,9 @@ void session_detail::Tick::track_victory_change(const UnitState* before, const U
             || std::any_of(before->contained.begin(), before->contained.end(), [&](const auto& object) { return leader(leader, object); });
         if (lost_leader || before->entity_id == rules.campaign_station) {
             const auto kind = lost_leader ? TswDeferredKind::leader : TswDeferredKind::station;
-            // TSW-09: while a super weapon sequence holds the victory tests, record this one for the release.
-            if (tsw_world_.victory_hold > 0) tsw_defer_victory(TswDeferredVictory{kind, before->owner, before->entity_id});
-            else victory_leader_test(before->owner, before->entity_id, kind);
+            // TSW-09, WGS-18: while a super weapon sequence or the story holds the victory tests, record this one for the release.
+            if (!hold_victory_test(TswDeferredVictory{kind, before->owner, before->entity_id}))
+                victory_leader_test(before->owner, before->entity_id, kind);
         }
     }
     const auto& types = rules.condition == VictoryCondition::all_enemy_units_destroyed ? rules.relevant_types : rules.starbase_types;
@@ -188,9 +188,80 @@ void session_detail::Tick::track_victory_change(const UnitState* before, const U
         }
     }
     if (pending_outcome_ || !evaluate || !before || (!all_units && !lost_base)) return;
-    // TSW-09: while a super weapon sequence holds the victory tests, record this one for the release.
-    if (tsw_world_.victory_hold > 0) { tsw_defer_victory(TswDeferredVictory{TswDeferredKind::unit, before->owner, before->entity_id}); return; }
+    // TSW-09, WGS-18: while a super weapon sequence or the story holds the victory tests, record this one for the release.
+    if (hold_victory_test(TswDeferredVictory{TswDeferredKind::unit, before->owner, before->entity_id})) return;
     victory_unit_test(before->owner, before->entity_id);
+}
+
+namespace {
+// One unit test per owner (a second would repeat the first's answer); leader and station tests are all kept (TSW-09).
+void record_deferred(std::vector<TswDeferredVictory>& list, const TswDeferredVictory& test) {
+    if (test.kind == TswDeferredKind::unit && std::any_of(list.begin(), list.end(), [&](const TswDeferredVictory& held) {
+            return held.kind == TswDeferredKind::unit && held.owner == test.owner;
+        }))
+        return;
+    list.push_back(test);
+}
+} // namespace
+
+bool session_detail::Tick::hold_victory_test(const TswDeferredVictory& test) {
+    if (story_world_.victory_waits > 0) { record_deferred(story_world_.deferred, test); return true; }
+    if (tsw_world_.victory_hold > 0) { tsw_defer_victory(test); return true; }
+    return false;
+}
+
+void session_detail::Tick::run_victory_test(const TswDeferredVictory& test) {
+    if (test.kind == TswDeferredKind::unit) victory_unit_test(test.owner, test.unit);
+    else victory_leader_test(test.owner, test.unit, test.kind);
+}
+
+// WST-45, WGS-18/32/130: the story battle's rewards, applied in command order.
+void session_detail::Tick::story_command(const PlayerCommand& issued, const ScriptStoryPayload& command) {
+    auto& story = story_world_;
+    switch (command.action) {
+    case StoryCommand::victory_wait:
+        if (story.victory_waits < std::numeric_limits<std::uint32_t>::max()) ++story.victory_waits;
+        return;
+    case StoryCommand::victory_release: {
+        // WGS-32: decrement, clamped at zero; at zero the held tests run again in order, and the list is dropped.
+        if (story.victory_waits == 0 || --story.victory_waits > 0) return;
+        auto held = std::move(story.deferred);
+        story.deferred.clear();
+        for (const auto& test : held) if (!hold_victory_test(test)) run_victory_test(test);
+        return;
+    }
+    case StoryCommand::victory: {
+        // WGS-130: every story wait goes without running the held tests; then the story's own condition decides the battle
+        // for the player, unless a result is already pending (WGS-30: the first pending result stands).
+        story.victory_waits = 0;
+        story.deferred.clear();
+        if (pending_outcome_) return;
+        const auto team = impl_->teams.find(command.player);
+        if (team == impl_->teams.end()) return;
+        const auto delay = command.flag ? story_quiet_victory_frames : story_victory_frames;
+        pending_outcome_ = BattleOutcome{VictoryCondition::story_forced, command.player, team->second, tick, invalid_entity_id, tick + delay};
+        pending_victory_event_ = Event{tick, EventKind::victory, command.player, 0, invalid_entity_id};
+        return;
+    }
+    case StoryCommand::retreat: {
+        auto& blocked = story.retreat_blocked;
+        const auto at = std::lower_bound(blocked.begin(), blocked.end(), command.player);
+        const bool present = at != blocked.end() && *at == command.player;
+        if (command.flag && !present) blocked.insert(at, command.player);
+        else if (!command.flag && present) blocked.erase(at);
+        return;
+    }
+    case StoryCommand::cannot_be_killed: {
+        auto& marked = story.unkillable;
+        for (const auto id : issued.units) {
+            const auto at = std::lower_bound(marked.begin(), marked.end(), id);
+            const bool present = at != marked.end() && *at == id;
+            if (command.flag && !present) marked.insert(at, id);
+            else if (!command.flag && present) marked.erase(at);
+        }
+        return;
+    }
+    }
 }
 
 void session_detail::Tick::tsw_defer_victory(const TswDeferredVictory& test) {
@@ -750,6 +821,7 @@ core::Result<void> session_detail::Tick::commit() {
     impl_->special_disabled_by_hardpoint = std::move(special_disabled_by_hardpoint_);
     impl_->tsw_states = std::move(tsw_);
     impl_->tsw_world = std::move(tsw_world_);
+    impl_->story_world = std::move(story_world_);
     impl_->named_ability_locks = std::move(named_ability_locks_);
     if (radar_roster_) impl_->radar_roster = std::move(*radar_roster_);
     impl_->snapshot_players = std::move(finalized_->players.value());

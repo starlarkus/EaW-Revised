@@ -456,6 +456,9 @@ template <> struct Fields<TswDeferredVictory> {
 template <> struct Fields<TswWorld> {
     template <class A, class T> static void apply(A& a, T& v) { a(v.victory_hold, v.planet_destroyed, v.destroyed_targets, v.deferred); }
 };
+template <> struct Fields<StoryWorld> {
+    template <class A, class T> static void apply(A& a, T& v) { a(v.victory_waits, v.deferred, v.retreat_blocked, v.unkillable); }
+};
 template <> struct Fields<SpecialWeaponState> {
     template <class A, class T> static void apply(A& a, T& v) {
         a(v.recharge_started, v.recharge_until, v.next_pulse_frame, v.target, v.pulses_left, v.instances);

@@ -164,6 +164,7 @@ enum class OrderKind : std::uint8_t {
     script_prevent_ai = 39, // Lua Prevent_AI_Usage(flag): replay opcode 50, no unit order.
     script_cancel_hyperspace = 42, // Lua Cancel_Hyperspace(): replay opcode 46, no unit order.
     script_suspend_locomotor = 43, // Lua Suspend_Locomotor(flag): replay opcode 49, no unit order.
+    script_story = 44, // WST-45/WGS-130: a story battle's victory and retreat rewards, replay opcode 51, no unit order.
 };
 
 // The order a unit last accepted: a move or face keeps its point in `destination`, an attack its
@@ -643,10 +644,25 @@ struct ScriptCancelHyperspacePayload {
     friend constexpr bool operator==(const ScriptCancelHyperspacePayload&, const ScriptCancelHyperspacePayload&) noexcept = default;
 };
 
+// The story battle's world rewards (WST-45, WGS-18/32/130), issued by the battle's story runtime only and only in a battle
+// whose setup carries a story (TacticalSetup::story). `victory_wait` adds a victory wait (ENABLE_VICTORY 0);
+// `victory_release` removes one if any, and at zero the deferred victory tests run again (ENABLE_VICTORY non-zero);
+// `victory` clears every story wait without running the deferred tests and decides the battle for `player` unless it is
+// already decided, after 7 s, or 1 s when `flag` is set (VICTORY); `retreat` blocks (`flag`) or allows `player`'s retreat
+// (DISABLE_RETREAT); `cannot_be_killed` sets (`flag`) or clears Lua Set_Cannot_Be_Killed on each listed unit (the only
+// action that lists units).
+enum class StoryCommand : std::uint8_t { victory_wait = 1, victory_release = 2, victory = 3, retreat = 4, cannot_be_killed = 5 };
+struct ScriptStoryPayload {
+    StoryCommand action{StoryCommand::victory_wait};
+    PlayerId player{};
+    bool flag{};
+    friend constexpr bool operator==(const ScriptStoryPayload&, const ScriptStoryPayload&) noexcept = default;
+};
+
 using CommandPayload = std::variant<StopPayload, MovePayload, AttackPayload, DamagePayload, FacePayload,
     AttackMovePayload, GuardPayload, AbilityPayload, BuyPayload, CancelPayload, ReinforcePayload, PadBuildPayload,
     CreditGrantPayload, QuitPayload, PadSellPayload, AreaAbilityPayload, ManualTargetPayload, RevealAllPayload,
-    RepairHardpointPayload, AiReservationDebitPayload, SpecialFirePayload, CampaignCreditReleasePayload, RetreatPayload, RetreatCinematicPayload, BeaconPayload, GiftPayload, BattleControlPayload, ScriptInvulnerablePayload, LandGarrisonPayload, LandUnloadPayload, TacticalSuperweaponPayload, ScriptCreateObjectPayload, ScriptTeleportPayload, ScriptHoldFirePayload, ScriptPreventAiPayload, ScriptChangeOwnerPayload, ScriptDespawnPayload, ScriptTeleportPositionPayload, ScriptHidePayload, ScriptHyperspaceInPayload, ScriptSelectablePayload, ScriptCancelHyperspacePayload, ScriptSuspendLocomotorPayload>;
+    RepairHardpointPayload, AiReservationDebitPayload, SpecialFirePayload, CampaignCreditReleasePayload, RetreatPayload, RetreatCinematicPayload, BeaconPayload, GiftPayload, BattleControlPayload, ScriptInvulnerablePayload, LandGarrisonPayload, LandUnloadPayload, TacticalSuperweaponPayload, ScriptCreateObjectPayload, ScriptTeleportPayload, ScriptHoldFirePayload, ScriptPreventAiPayload, ScriptChangeOwnerPayload, ScriptDespawnPayload, ScriptTeleportPositionPayload, ScriptHidePayload, ScriptHyperspaceInPayload, ScriptSelectablePayload, ScriptCancelHyperspacePayload, ScriptSuspendLocomotorPayload, ScriptStoryPayload>;
 
 // Whether a command acts on the issuer's economy (#530) rather than on units.
 [[nodiscard]] constexpr bool economy_command(const CommandPayload& payload) noexcept {
@@ -687,6 +703,7 @@ struct PlayerCommand {
     if (std::holds_alternative<ScriptHyperspaceInPayload>(payload)) return OrderKind::script_hyperspace_in;
     if (std::holds_alternative<ScriptSelectablePayload>(payload)) return OrderKind::script_selectable;
     if (std::holds_alternative<ScriptCancelHyperspacePayload>(payload)) return OrderKind::script_cancel_hyperspace;
+    if (std::holds_alternative<ScriptStoryPayload>(payload)) return OrderKind::script_story;
     if (std::holds_alternative<TacticalSuperweaponPayload>(payload)) return OrderKind::tactical_superweapon;
     if (std::holds_alternative<LandGarrisonPayload>(payload)) return OrderKind::land_garrison;
     if (std::holds_alternative<LandUnloadPayload>(payload)) return OrderKind::land_unload;

@@ -94,6 +94,7 @@ struct Hit {
     bool bypass_take_damage_mode{}; // explicit internal delivery bypass, not a damage category
     // TL-03: the target's per-unit Lua Make_Invulnerable flag; blocks combat and environment damage like DG-40.
     bool target_script_invulnerable{};
+    bool target_cannot_be_killed{}; // WST-45 Set_Cannot_Be_Killed: a killing hit leaves the hull at max(1, its value before)
 };
 
 struct HitOutcome {

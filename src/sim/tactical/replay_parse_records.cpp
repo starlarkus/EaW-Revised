@@ -191,6 +191,11 @@ core::Result<void> parse_commands(
             if (!reader.read_u32(first) || !reader.read_u32(second) || first != 0 || second != 0)
                 return fail<Parsed>(diagnostic_codes::invalid_command, "invalid script-cancel-hyperspace payload" + at, logical_path);
             command.payload = ScriptCancelHyperspacePayload{};
+        } else if (opcode == detail::opcode_script_story) {
+            std::uint32_t word{}, player{};
+            if (!reader.read_u32(word) || !reader.read_u32(player) || (word & ~0x1FFU) != 0)
+                return fail<Parsed>(diagnostic_codes::invalid_command, "invalid script-story payload" + at, logical_path);
+            command.payload = ScriptStoryPayload{static_cast<StoryCommand>(word & 0xFFU), player, (word & 0x100U) != 0};
         } else if (opcode == detail::opcode_gift) {
             GiftPayload gift;
             std::uint32_t gift_reserved{};

@@ -294,6 +294,7 @@ std::optional<TswState> TacticalSession::tsw_state(const EntityId id) const {
     return found == impl_->tsw_states.end() ? std::nullopt : std::optional<TswState>(found->second);
 }
 TswWorld TacticalSession::tsw_world() const { return impl_->tsw_world; }
+const StoryWorld& TacticalSession::story_world() const noexcept { return impl_->story_world; }
 bool TacticalSession::tsw_planet_destroyed() const noexcept { return impl_->tsw_world.planet_destroyed; }
 bool TacticalSession::tsw_gate_open() const noexcept {
     return impl_->setup.tsw && ::eawr::sim::tactical::tsw_gate_open(impl_->setup.tsw->conflict) && !impl_->tsw_world.planet_destroyed;

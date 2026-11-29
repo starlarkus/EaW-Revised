@@ -240,6 +240,23 @@ void test_hero_damage_modes() {
     const auto boosted = tactical::apply_hit(hull, *table.damage, health, hit, 0);
     expect(boosted && health.hull == Fixed::from_raw(hull.max_hull.raw() - units(25).raw()),
         "WHE-51: take and cause are multiplicative modes, separate from fractional bonuses");
+    {
+        // WST-45 Lua Set_Cannot_Be_Killed (retail Apply_Damage): a killing hit leaves the hull at 1, or where it was when higher.
+        tactical::Hit lethal;
+        lethal.amount = Fixed::from_raw(hull.max_hull.raw() * 2);
+        lethal.target_cannot_be_killed = true;
+        auto alive = tactical::full_durability(hull);
+        const auto kept = tactical::apply_hit(hull, *table.damage, alive, lethal, 0);
+        expect(kept && alive.hull == hull.max_hull && !kept.value().damage.unit_destroyed,
+            "Set_Cannot_Be_Killed: a killing hit leaves the hull where it was");
+        alive.hull = decimal("0.5");
+        const auto raised = tactical::apply_hit(hull, *table.damage, alive, lethal, 1);
+        expect(raised && alive.hull == units(1) && !raised.value().damage.unit_destroyed,
+            "Set_Cannot_Be_Killed: a hull below 1 is raised to 1");
+        lethal.target_cannot_be_killed = false;
+        const auto killed = tactical::apply_hit(hull, *table.damage, alive, lethal, 2);
+        expect(killed && killed.value().damage.unit_destroyed, "without the flag the same hit kills");
+    }
 
     std::vector<std::string> expiry_baseline;
     for (const std::size_t workers : {1U, 2U, 4U, 8U}) {

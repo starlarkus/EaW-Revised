@@ -415,6 +415,7 @@ core::Result<void> session_detail::Tick::commit_environmental_hits(std::vector<L
         const auto shields = unit.durability->shields;
         hit.take_damage_multiplier = unit.take_damage_mode;
         hit.target_script_invulnerable = unit.script_invulnerable;
+        hit.target_cannot_be_killed = unkillable(unit.state.entity_id);
         hit.defense = math::Fixed::from_raw(unit.upgrade_bonuses[4].raw()
             + (unit.arrival_vulnerable_until ? impl_->economy.vulnerability.raw() : 0));
         const auto applied = apply_hit(*profile, *damage_rules, *unit.durability, hit, tick);
@@ -596,6 +597,7 @@ void session_detail::Tick::service_asteroid_contact(LiveUnit& unit, std::size_t&
             hit.defense = math::Fixed::from_raw(unit.upgrade_bonuses[4].raw() + arrival_defense.raw());
             hit.take_damage_multiplier = predicted->take_damage_mode;
             hit.target_script_invulnerable = predicted->script_invulnerable;
+            hit.target_cannot_be_killed = unkillable(predicted->state.entity_id);
             asteroid_scratch.deliveries[index].push_back(hit);
             if (!redirect_recipients(unit.state.entity_id).empty()) continue;
             auto outcome = apply_hit(profile, *damage_rules, *predicted->durability, hit, tick);

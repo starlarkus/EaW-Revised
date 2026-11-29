@@ -1169,6 +1169,7 @@ core::Result<void> session_detail::Tick::PlanLanes::apply_retreat(const PlayerCo
     const bool was_idle = phase.pending_retreat_.phase == RetreatPhase::idle;
     if (phase.impl_->setup.domain == BattleDomain::space && phase.impl_->retreat) {
         auto gate = phase.impl_->retreat_gate(issuer); gate.battle_decided = phase.pending_outcome_.has_value();
+        gate.story_blocked = std::binary_search(phase.story_world_.retreat_blocked.begin(), phase.story_world_.retreat_blocked.end(), issuer);
         if (retreat->action == RetreatAction::auto_resolve) diagnostics.push_back(detail::diagnostic(
             diagnostic_codes::command_rejected, "mid-battle solve requires the native interleaved death service (WAR-41/45)", {}, core::Severity::warning));
         else if (phase.impl_->retreat->flight_qualified || retreat->action == RetreatAction::cancel)

@@ -638,6 +638,18 @@ core::Result<void> parse_header_extensions(
                 replay.setup.tsw = std::move(tsw);
                 continue;
             }
+            if (tag == replay_extension_story_battle) {
+                // WST-45: version 1 and nothing else.
+                Reader body(bytes.subspan(reader.offset(), length));
+                std::uint32_t version{};
+                if (!body.read_u32(version) || version != 1 || body.remaining() != 0)
+                    return fail<Parsed>(diagnostic_codes::version, "invalid story battle extension", logical_path);
+                std::vector<std::uint8_t> consumed(length);
+                if (!reader.read_bytes(consumed))
+                    return fail<Parsed>(diagnostic_codes::malformed, "truncated story battle extension", logical_path);
+                replay.setup.story = StoryBattleSetup{};
+                continue;
+            }
             if (tag == replay_extension_market_purchases) {
                 if (!replay.setup.campaign || replay.setup.campaign->market_abilities)
                     return fail<Parsed>(diagnostic_codes::malformed, "market purchases require a campaign", logical_path);
@@ -839,7 +851,7 @@ core::Result<void> parse_header_extensions(
                 && replay.setup.cinematic_seats.empty() && !replay.setup.match_identity
                 && !replay.setup.departure_policy && replay.setup.beacon_rules.empty()
                 && !replay.setup.attract_pool && !replay.setup.native_scene && object_turn_count == 0
-                && replay.setup.domain == BattleDomain::space && !replay.setup.tsw)) {
+                && replay.setup.domain == BattleDomain::space && !replay.setup.tsw && !replay.setup.story)) {
             return fail<Parsed>(diagnostic_codes::malformed, "invalid replay header extension length", logical_path);
         }
     }

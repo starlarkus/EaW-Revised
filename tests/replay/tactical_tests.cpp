@@ -1092,6 +1092,76 @@ void test_gripper_metadata_is_not_canonical() {
 }
 
 // An empty session steps cheaply, so this walks the real tick limit.
+// WST-45, WGS-18/32/130: a story battle's own victory waits, story-forced victory and retreat blocks. The commands come only
+// from the battle's story runtime and only act in a battle whose setup carries a story; the state is saved, hashed and
+// replayed with the world, and a battle without a story keeps its bytes.
+void test_story_battle() {
+    const eawr::sim::InlineExecutor executor;
+    tactical::TacticalSetup setup;
+    setup.players = {{1, 0, 1, tactical::player_flag_commandable}, {2, 0, 2, tactical::player_flag_commandable}};
+    setup.units = {{10, 1, 1}, {20, 1, 2}};
+    const auto story = [](tactical::StoryCommand action, tactical::PlayerId player, bool flag, std::uint64_t tick, std::uint64_t sequence) {
+        return tactical::PlayerCommand{{tick, 1, sequence}, {}, tactical::ScriptStoryPayload{action, player, flag}};
+    };
+    {
+        auto plain = std::move(tactical::TacticalSession::create(setup)).value();
+        expect(static_cast<bool>(plain.submit(story(tactical::StoryCommand::victory_wait, 0, false, 0, 0))),
+            "a story command is a well-formed engine command");
+        const auto stepped = plain.step(executor);
+        expect(stepped && plain.story_world() == tactical::StoryWorld{} && !plain.snapshot()->outcome()
+                && std::any_of(stepped.value().diagnostics.begin(), stepped.value().diagnostics.end(),
+                    [](const auto& row) { return row.message.find("without a story") != std::string::npos; }),
+            "WST-45: a battle without a story refuses story commands and keeps its state");
+    }
+    auto marked = setup;
+    marked.story = tactical::StoryBattleSetup{};
+    auto created = tactical::TacticalSession::create(marked);
+    expect(static_cast<bool>(created), "a story battle creates");
+    if (!created) return;
+    auto& session = created.value();
+    for (const auto& command : {story(tactical::StoryCommand::victory_wait, 0, false, 0, 0),
+             story(tactical::StoryCommand::victory_wait, 0, false, 0, 1), story(tactical::StoryCommand::victory_release, 0, false, 0, 2),
+             story(tactical::StoryCommand::retreat, 2, true, 0, 3)})
+        expect(static_cast<bool>(session.submit(command)), "story commands submit");
+    auto unkillable = story(tactical::StoryCommand::cannot_be_killed, 0, true, 0, 4);
+    unkillable.units = {20};
+    expect(static_cast<bool>(session.submit(unkillable)), "Set_Cannot_Be_Killed lists its units");
+    expect(static_cast<bool>(session.step(executor)), "the story tick steps");
+    expect(session.story_world().victory_waits == 1 && session.story_world().retreat_blocked == std::vector<tactical::PlayerId>{2}
+            && session.story_world().unkillable == std::vector<eawr::sim::EntityId>{20},
+        "WGS-18/32: waits add and release in command order; DISABLE_RETREAT blocks its player; Set_Cannot_Be_Killed marks its unit");
+    const auto saved = session.save_checkpoint_state();
+    expect(static_cast<bool>(saved), "the story battle saves");
+    expect(static_cast<bool>(session.submit(story(tactical::StoryCommand::victory, 1, true, 1, 5))), "the story victory submits");
+    const auto decided = session.step(executor);
+    const auto& outcome = session.snapshot()->outcome();
+    expect(decided && outcome && outcome->condition == tactical::VictoryCondition::story_forced && outcome->winner == 1
+            && outcome->decided_tick == 1 && outcome->end_tick == 1 + tactical::story_quiet_victory_frames
+            && session.story_world().victory_waits == 0,
+        "WGS-130: VICTORY clears the waits and decides the battle after 1 s with its text suppressed");
+    expect(static_cast<bool>(session.submit(story(tactical::StoryCommand::victory, 2, false, 2, 6))) && session.step(executor)
+            && session.snapshot()->outcome()->winner == 1,
+        "WGS-30: the first pending result stands");
+    if (saved) {
+        auto restored = std::move(tactical::TacticalSession::create(marked)).value();
+        expect(restored.load_checkpoint_state(saved.value()) && restored.story_world().victory_waits == 1
+                && restored.story_world().retreat_blocked == std::vector<tactical::PlayerId>{2}
+                && restored.story_world().unkillable == std::vector<eawr::sim::EntityId>{20},
+            "the story world is saved and restored with the battle");
+    }
+    const auto recorded = session.record();
+    const auto bytes = tactical::write_replay(recorded);
+    const auto parsed = bytes ? tactical::parse_replay(bytes.value(), "story") : eawr::core::Result<tactical::TacticalReplay>::failure(eawr::core::Diagnostic{});
+    expect(parsed && parsed.value().setup.story && parsed.value().commands == recorded.commands,
+        "the replay carries the story marker and the story commands");
+    if (parsed) {
+        auto replayed = tactical::TacticalSession::from_replay(parsed.value());
+        auto& again = replayed.value();
+        while (replayed && again.completed_tick() < session.completed_tick()) static_cast<void>(again.step(executor));
+        expect(replayed && again.state_sha256() == session.state_sha256(), "a replay reproduces the story battle's state");
+    }
+}
+
 void test_tick_limit() {
     auto created = tactical::TacticalSession::create(tactical::TacticalSetup{});
     auto session = std::move(created).value();
@@ -1193,8 +1263,8 @@ void test_human_seat_admission() {
             std::variant_alternative_t<Index, tactical::CommandPayload>{}}) == tactical::PayloadAuthority::engine_only), ...);
         return engine_count;
     };
-    expect(classify(std::make_index_sequence<std::variant_size_v<tactical::CommandPayload>>{}) == 19U,
-        "CP-1: every payload is classified, including script invulnerability, script despawn and change-owner as engine-only");
+    expect(classify(std::make_index_sequence<std::variant_size_v<tactical::CommandPayload>>{}) == 20U,
+        "CP-1: every payload is classified, including script invulnerability, script despawn, change-owner and story commands as engine-only");
     tactical::SeatBinding binding{{1}, 2};
     tactical::SeatCommand intent{{0, {1}, 0}, 2, {10}, tactical::StopPayload{}};
     tactical::SeatAdmission admission;
@@ -1228,6 +1298,7 @@ void test_human_seat_admission() {
         tactical::CommandPayload{tactical::ScriptSelectablePayload{}}, tactical::CommandPayload{tactical::ScriptPreventAiPayload{true}},
         tactical::CommandPayload{tactical::ScriptSuspendLocomotorPayload{}},
         tactical::CommandPayload{tactical::ScriptCancelHyperspacePayload{}},
+        tactical::CommandPayload{tactical::ScriptStoryPayload{tactical::StoryCommand::victory, 2, false}},
         tactical::CommandPayload{tactical::BuyPayload{1, true}},
         tactical::CommandPayload{tactical::ReinforcePayload{1, {}, 99}},
         tactical::CommandPayload{tactical::SpecialFirePayload{10, tactical::SpecialFireAdmission::ai_object}},
@@ -2138,6 +2209,7 @@ int main(const int argc, const char* const argv[]) {
     test_atomicity_and_snapshots(fixtures);
     test_gripper_metadata_is_not_canonical();
     test_tick_limit();
+    test_story_battle();
     test_setup_validation();
     test_sparse_registry_commit();
     if (failures != 0) {
