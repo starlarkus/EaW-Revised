@@ -1394,8 +1394,7 @@ void travel_events() {
         counting("BOUNCE_SNEAK", "STORY_FLEET_BOUNCED", {{"alpha"}, {}, {}, {}, {"1"}}),
         counting("REFUSED", "STORY_INVASION_BOUNCED", {}),
     })}, config);
-    for (const auto& row : e.unavailable()) expect(row.event == "REFUSED" && row.reason.find("no refused-invasion notice") != std::string::npos,
-        "only the invasion bounce lacks an emitter");
+    expect(e.unavailable().empty(), "WST-118: every arrival event, the invasion bounce included, has an emitter");
     take(e.notify(std::nullopt, arrival(st::Travel::enter, "Alpha", 1, {"Type_One"}, 1)));
     // The sub-plot walks ANY, MINE, HERE, ... (WST-100).
     expect(names(e.take_triggered()) == (Names{"ANY", "MINE", "HERE"}), "WST-31 a planet list, case-insensitive, and the friendly filter relative to the plot's owner");

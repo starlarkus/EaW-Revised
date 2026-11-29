@@ -58,7 +58,10 @@ records what the engine runs today and the decisions it makes while rules are op
   protection lifecycle (legacy EAWR-2359) is not implemented, so the ability does not act yet; a type a campaign *starts with* keeps the
   setup refusal. Binding a unit with the slicer ability (the Rebel droids) turns the theft list on: a slicer-unlockable type
   without an authored `Slice_Cost_Credits` (some Underworld star bases) has no theft price and stays out of the list (unverified).
-- **Not applied, declined by name.** `DISABLE_BUILDABLE`, `ENABLE_BUILDABLE`, `REMOVE_UNIT`, `DESTROY_OBJECT`, `SET_HEALTH`,
+- **`REMOVE_UNIT`.** The first live object of the type (lowest identity; every one with parameter 2) is despawned with what it
+  carries, and a transport or team left empty goes with it (WST-40, WST-119). Cancelling a scheduled respawn of the type is not
+  wired: with no live object the reward is declined by name.
+- **Not applied, declined by name.** `DISABLE_BUILDABLE`, `ENABLE_BUILDABLE`, `DESTROY_OBJECT`, `SET_HEALTH`,
   `CHANGE_OWNER`, `FORCE_RESPAWN`, `STATISTIC_CHANGE`, `NEW_POWER_FOR_ALL`, `REMOVE_POWER_FROM_ALL`, the
   victory, camera, dialog and sound rewards, the other reveal rewards and every other type outside the list above: the record is published
   with `refused: this reward type has no live owner yet`. A save taken while a tactical child is active keeps rewards queued
@@ -160,12 +163,17 @@ to be an agreed tick. So the story keeps its own lines and the presentation repo
 - **Arrival evaluators (batch 2, part A).** `STORY_ENTER` and `STORY_FLEET_BOUNCED` run from the jump arrival and bounce
   notices that the galaxy's movement service collects during its serial commit and hands to the story once per tick, sorted by
   (fleet, kind), so the order is the same on every worker count (`GalacticSession::set_fleet_story_handler`). A fleet's
-  contents are the member types plus everything inside the members. `STORY_INVASION_BOUNCED` shares the evaluator but no
-  refused-invasion notice exists yet, so it is listed as "cannot fire". A bounce is announced when the movement access table
+  contents are the types the members represent plus everything inside the members (WST-117). A bounce is announced when the movement access table
   (WGM-20/31) refuses the final destination; the story's own planet-entry restriction (WST-52) is not wired into that table yet,
   so a story-restricted planet does not bounce a fleet. An event that lists an orbit-type list (parameter 4) or
   the raid flag (parameter 7) needs data the session does not supply: it is refused with one diagnostic and never matches.
   Orbit links outside a hyperspace jump (production, launching from the surface, orbit rechecks) are not announced: WST-U17.
+- **Landings (WST-118).** Every landing order (`LandFleet`, the units `LandUnits` names) asks the plots before anything
+  lands (`GalacticSession::set_landing_story_handler`, `Engine::landing_blocked`): an armed `STORY_DEPLOY` or `STORY_LAND_ON`
+  whose reward is `LINK_TACTICAL` takes the landing over, and then nothing lands and no invasion starts. The transports are
+  reported as landed (`STORY_LAND_ON`, `STORY_DEPLOY` per hero), so the event fires and its `LINK_TACTICAL` starts the
+  mission; a land mission is played as won (WST-116). A landing on a planet such an event names, without the hero it
+  waits for, raises `STORY_INVASION_BOUNCED` and lands nothing. Generic heroes are not counted for `STORY_DEPLOY` (WST-U12).
 - **Hero defeats (batch 3, part 2).** `STORY_DEFEAT_HERO` rides the battle loss notice of batch 2 part B: when the lost object's
   original type is a named hero (the same hero set as `STORY_MOVE`), the campaign layer sends a hero-defeat notice after the
   `STORY_DESTROY` ones, so the same loss also counts as a destroy. The type list (parameter 1) counts down from its entry of

@@ -80,7 +80,7 @@ constexpr std::string_view known_rewards[] = {
 
 enum class Kind : std::uint8_t { trigger, elapsed, flag, tech, click, open_corruption, ai_notification, speech_done, generic, black_market,
     sabotage, corruption_changed, corruption_complete, corruption_failed, victory, mission_lost, win, lose, conquer, conquer_count, destroy, destroy_base, defeat_hero,
-    enter, move_hero, fleet_bounced, invasion_bounced, construct, construct_level, tactical, pending };
+    enter, move_hero, land_on, deploy, fleet_bounced, invasion_bounced, construct, construct_level, tactical, pending };
 
 Kind kind_of(std::string_view type) noexcept {
     if (type == "STORY_TRIGGER") return Kind::trigger;
@@ -112,6 +112,8 @@ Kind kind_of(std::string_view type) noexcept {
     if (type == "STORY_MOVE") return Kind::move_hero;
     if (type == "STORY_FLEET_BOUNCED") return Kind::fleet_bounced;
     if (type == "STORY_INVASION_BOUNCED") return Kind::invasion_bounced;
+    if (type == "STORY_LAND_ON") return Kind::land_on; // WST-31, WST-118
+    if (type == "STORY_DEPLOY") return Kind::deploy;
     if (tactical_event_type(type)) return Kind::tactical;
     return Kind::pending;
 }
@@ -238,7 +240,7 @@ bool known_event_type(std::string_view type) noexcept {
 }
 bool tactical_event_type(std::string_view type) noexcept {
     return one_of(type, {"STORY_LAND_TACTICAL", "STORY_SPACE_TACTICAL", "STORY_LOAD_TACTICAL_MAP", "STORY_TACTICAL_DESTROY",
-        "STORY_LAND_ON", "STORY_DEPLOY", "STORY_MISSION_LOST", "STORY_SELECT_UNIT", "STORY_UNIT_ARRIVED",
+        "STORY_MISSION_LOST", "STORY_SELECT_UNIT", "STORY_UNIT_ARRIVED",
         "STORY_FULL_STOP", "STORY_COMMAND_UNIT", "STORY_GUARD_UNIT", "STORY_UNIT_PROXIMITY",
         "STORY_FOG_OBJECT_REVEAL", "STORY_FOG_POSITION_REVEAL", "STORY_CAPTURE_STRUCTURE", "STORY_REINFORCE",
         "STORY_CAPTURE_HERO", "STORY_DEFEAT_HERO", "STORY_GARRISON_UNIT", "STORY_ATTACK_HARDPOINT",
@@ -383,7 +385,7 @@ struct Engine::Impl {
     core::Result<void> dispatch_conquest_count(std::optional<Player> player);
     core::Result<void> dispatch_loss(std::optional<Player> player, const LossNotice& notice);
     core::Result<void> dispatch_travel(std::optional<Player> player, const TravelNotice& notice);
-    core::Result<void> dispatch_move(std::optional<Player> player, const TravelNotice& notice);
+    core::Result<void> dispatch_move(std::optional<Player> player, const TravelNotice& notice, Kind kind);
     core::Result<void> dispatch_economy(std::optional<Player> player, const EconomyNotice& notice);
     // WST-33/34: the per-type countdown of STORY_CONSTRUCT and STORY_DESTROY: the matched type of the list counts down from
     // its entry of the count list (a short list leaves the rest at one); true when that count reaches zero.
@@ -835,11 +837,11 @@ core::Result<void> Engine::Impl::dispatch_economy(std::optional<Player> player, 
 // types, a stealth fleet passes only when Event_Param5 allows stealth. The orbit-type list (Event_Param4) and the raid
 // flag (Event_Param7) need data the session does not supply: an event that uses them is refused with one diagnostic
 // and never matches.
-// WST-31: STORY_MOVE is sent once per hero (named or generic) in an arriving fleet or in its transports: the hero list
-// (Event_Param1) and the planet list (Event_Param2) both match, an empty list matching anything. There is no owner filter.
-// A notice with no hero name matches only events with an empty hero list.
-core::Result<void> Engine::Impl::dispatch_move(std::optional<Player> player, const TravelNotice& notice) {
-    return dispatch_counting(player, Kind::move_hero, [&](std::size_t s, std::size_t e) {
+// WST-31: STORY_MOVE is sent once per hero (named or generic) in an arriving fleet or in its transports, STORY_DEPLOY once
+// per hero that lands (WST-118): the hero list (Event_Param1) and the planet list (Event_Param2) both match, an empty list
+// matching anything. There is no owner filter. A notice with no hero name matches only events with an empty hero list.
+core::Result<void> Engine::Impl::dispatch_move(std::optional<Player> player, const TravelNotice& notice, const Kind kind) {
+    return dispatch_counting(player, kind, [&](std::size_t s, std::size_t e) {
         const auto& p = defs[s].events[e].params;
         if (!planet_listed(p[1], notice.planet)) return false;
         if (p[0].empty()) return true;
@@ -853,10 +855,12 @@ core::Result<void> Engine::Impl::dispatch_travel(std::optional<Player> player, c
     Kind kind{};
     switch (notice.kind) {
     case Travel::enter: kind = Kind::enter; break;
-    case Travel::move_hero: return dispatch_move(player, notice);
+    case Travel::move_hero: return dispatch_move(player, notice, Kind::move_hero);
+    case Travel::deploy_hero: return dispatch_move(player, notice, Kind::deploy); // WST-118
+    case Travel::land: kind = Kind::land_on; break; // WST-118: the landing transport's fleet as the fleet
     case Travel::fleet_bounced: kind = Kind::fleet_bounced; break;
     case Travel::invasion_bounced: kind = Kind::invasion_bounced; break;
-    default: return ok(); // land, deploy and planet-destroyed wait for later batches
+    default: return ok(); // planet-destroyed waits for a later batch
     }
     return dispatch_counting(player, kind, [&](std::size_t s, std::size_t e) {
         const auto& p = defs[s].events[e].params;
@@ -972,9 +976,6 @@ core::Result<Engine> Engine::create(Config config, std::vector<PlotRecord> plots
             else if (index.kind == Kind::destroy_base)
                 impl->unavailable.push_back({defs[s].owner, defs[s].name, def.name, def.type,
                     "evaluated, but the session emits no starbase-loss notice yet: the event cannot fire"});
-            else if (index.kind == Kind::invasion_bounced)
-                impl->unavailable.push_back({defs[s].owner, defs[s].name, def.name, def.type,
-                    "evaluated, but the session emits no refused-invasion notice yet: the event cannot fire"});
             else if (index.kind == Kind::pending)
                 impl->unavailable.push_back({defs[s].owner, defs[s].name, def.name, def.type,
                     "no evaluator yet (the story engine evaluates STORY_TRIGGER, STORY_ELAPSED, STORY_FLAG, STORY_TECH_LEVEL, STORY_CLICK_GUI, STORY_OPEN_CORRUPTION, STORY_AI_NOTIFICATION, STORY_SPEECH_DONE, STORY_GENERIC, STORY_BUY_BLACK_MARKET, STORY_GALACTIC_SABOTAGE, STORY_CORRUPTION_CHANGED, STORY_CORRUPTION_TACTICAL_COMPLETE, STORY_CORRUPTION_TACTICAL_FAILED, STORY_VICTORY, STORY_MISSION_LOST, STORY_WIN_BATTLES, STORY_LOSE_BATTLES, STORY_CONQUER, STORY_CONQUER_COUNT, STORY_DESTROY, STORY_DESTROY_BASE, STORY_DEFEAT_HERO, STORY_ENTER, STORY_MOVE, STORY_FLEET_BOUNCED, STORY_INVASION_BOUNCED, STORY_CONSTRUCT and STORY_CONSTRUCT_LEVEL)"});
@@ -1154,6 +1155,25 @@ core::Result<void> Engine::apply(const PlotCommand& command) {
     return ok();
 }
 
+bool Engine::landing_blocked(std::string_view planet, std::optional<std::string_view> object, const bool land_on) const {
+    const auto& impl = *impl_;
+    const auto listed = [&](const std::vector<std::string>& names, std::string_view name) {
+        const auto wanted = upper(name);
+        return std::any_of(names.begin(), names.end(), [&](const std::string& entry) { return upper(entry) == wanted; });
+    };
+    for (const auto s : impl.subplot_walk) {
+        if (!impl.state.subplots[s].active) continue;
+        for (const auto e : impl.event_walk[s]) {
+            const auto kind = impl.index[s][e].kind;
+            const auto& def = impl.defs[s].events[e];
+            if ((kind != Kind::deploy && !(land_on && kind == Kind::land_on)) || !impl.eligible(s, e)
+                || upper(def.reward_type) != "LINK_TACTICAL") continue;
+            if (kind == Kind::land_on) { if (listed(def.params[0], planet)) return true; continue; }
+            if (listed(def.params[1], planet) && (!object || listed(def.params[0], *object))) return true;
+        }
+    }
+    return false;
+}
 bool Engine::has_event_type(std::string_view type) const {
     for (const auto& sub : impl_->defs)
         for (const auto& event : sub.events) if (event.type == type) return true;

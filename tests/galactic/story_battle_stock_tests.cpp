@@ -6,6 +6,7 @@
 #include "galactic/map_input.hpp"
 #include "eawr/campaign/live_conflict.hpp"
 #include "eawr/campaign/live_setup.hpp"
+#include "eawr/campaign/planet_economy.hpp"
 #include "eawr/campaign/setup.hpp"
 #include "eawr/campaign/space_entry.hpp"
 #include "eawr/data/galactic/galactic_data.hpp"
@@ -15,6 +16,7 @@
 #include "eawr/vfs/vfs.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <chrono>
 #include <filesystem>
@@ -220,15 +222,26 @@ void story_battle(bool tiny) {
     }
 }
 
-// The Mandalore piracy mission's plot, replaced by one that wins after three seconds, so the walk can go on past it.
-std::vector<eawr::vfs::MountSpec> piracy_overlay(const Overlay& folder) {
+// The space missions' plots, replaced by ones that win after three seconds (and set the mission's win flag, as the stock
+// plot does on its victory), so the walk can go on past them.
+std::vector<eawr::vfs::MountSpec> missions_overlay(const Overlay& folder) {
     std::filesystem::create_directories(folder.directory / "xml");
-    write_text(folder.directory / "xml" / "story_plots_underworld_mandalore_piracy_story.xml", "<?xml version=\"1.0\" ?>\n<Story_Mode_Plots>\n"
-        "\t<Active_Plot>Story_Underworld_Mandalore_Piracy_Story.xml</Active_Plot>\n</Story_Mode_Plots>\n");
-    write_text(folder.directory / "xml" / "story_underworld_mandalore_piracy_story.xml", "<?xml version=\"1.0\" ?>\n<Story>\n"
-        + event("Tiny_Begin", "STORY_ELAPSED", {"0"}, "ENABLE_VICTORY", {"0"})
-        + event("Tiny_Win", "STORY_ELAPSED", {"3"}, "VICTORY", {"Underworld"})
-        + "</Story>\n");
+    const auto lower = [](std::string text) {
+        for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
+    };
+    const auto tiny = [&](const std::string& plot, std::string_view flag) {
+        write_text(folder.directory / "xml" / lower("Story_Plots_" + plot + ".xml"), "<?xml version=\"1.0\" ?>\n<Story_Mode_Plots>\n"
+            "\t<Active_Plot>Story_" + plot + ".xml</Active_Plot>\n</Story_Mode_Plots>\n");
+        std::string events = event("Tiny_Begin", "STORY_ELAPSED", {"0"}, "ENABLE_VICTORY", {"0"})
+            + event("Tiny_Win", "STORY_ELAPSED", {"3"}, "VICTORY", {"Underworld"});
+        if (!flag.empty()) events += event("Tiny_Flag", "STORY_VICTORY", {"Underworld"}, "SET_FLAG", {std::string(flag), "1"});
+        write_text(folder.directory / "xml" / lower("Story_" + plot + ".xml"), "<?xml version=\"1.0\" ?>\n<Story>\n" + events + "</Story>\n");
+    };
+    tiny("Underworld_Mandalore_Piracy_Story", "");
+    tiny("Underworld_M02_SPACE", "Underworld_Mission_02_Win");
+    tiny("Underworld_M09_SPACE", "Underworld_Mission_09_Win");
+    tiny("Underworld_M12_SPACE", "Underworld_Mission_12_Win");
     auto layered = base_mounts();
     layered.insert(layered.begin(), {"story-walk-overlay", folder.directory, "data", {}});
     return layered;
@@ -251,6 +264,7 @@ struct Walk {
     const eawr::platform::ThreadWorkerAdapter& executor;
     std::map<std::string, gc::PlanetId> planets;
     std::map<std::string, gc::TypeId> types;
+    std::vector<std::string> market_items; // a black market item's id is its position here, from one
     std::uint64_t sequence{};
     eawr::sim::EntityId answered{}, acknowledged{};
     std::vector<std::string> refused, presented, battles;
@@ -323,8 +337,86 @@ struct Walk {
         }
         return result;
     }
+    // The Saboteur's sabotage of `structure` at the planet it orbits, through the sabotage menu.
+    bool sabotage(std::string_view planet_name, std::string_view structure) {
+        const auto planet = planets.at(std::string(planet_name));
+        const auto where = place("Underworld_Saboteur");
+        const auto& host = game.galaxy().setup().ability_host;
+        if (!where || !host) return false;
+        const auto tile = view::ability_drop_candidate(*snapshot(), player, where->dragged, *host, {}, planet);
+        expect(tile.has_value(), "the Saboteur shows an action tile at " + std::string(planet_name));
+        if (!tile) return false;
+        submit(gc::PrepareGalacticAbility{tile->actor, planet, gc::AbilityKind::structure_sabotage});
+        std::shared_ptr<const gc::GalacticSnapshot> held;
+        const gc::HeroActionMenus* menu{};
+        if (!until([&] { held = snapshot(); menu = held->hero_action_menus(); return menu && menu->planet == planet && menu->sabotage; },
+                120, "the sabotage menu at " + std::string(planet_name))) return false;
+        for (const auto& choice : *menu->sabotage)
+            if (choice.structure_type == types.at(std::string(structure)) && choice.live_prepared) {
+                if (!choice.affordable && !afford(static_cast<double>(choice.price.raw()) / static_cast<double>(1 << 24))) return false;
+                submit(gc::ExecutePreparedAbility{*choice.live_prepared});
+                return true;
+            }
+        expect(false, "the sabotage menu offers " + std::string(structure));
+        return false;
+    }
+    // Tyber Zann opens the black market at the planet he orbits and buys `item`.
+    bool buy(std::string_view planet_name, std::string_view item) {
+        if (!afford(3000)) return false;
+        const auto planet = planets.at(std::string(planet_name));
+        eawr::sim::EntityId buyer{};
+        for (const auto& actor : snapshot()->actor_records())
+            if (!actor.dead && actor.owner == player && actor.original_type == types.at("Tyber_Zann_Passenger")) buyer = actor.id;
+        submit(gc::PrepareBlackMarket{buyer, planet});
+        std::shared_ptr<const gc::GalacticSnapshot> held;
+        const gc::ObservedBlackMarketMenu* menu{};
+        if (!until([&] {
+                held = snapshot(); menu = nullptr;
+                for (const auto& row : held->black_market_menus()) if (row.planet == planet) menu = &row;
+                return menu != nullptr;
+            }, 120, "the black market at " + std::string(planet_name))) return false;
+        const auto named = std::find(market_items.begin(), market_items.end(), item);
+        const auto id = static_cast<std::uint32_t>(named - market_items.begin()) + 1;
+        for (const auto& offer : menu->offers)
+            if (named != market_items.end() && offer.item == id) { submit(gc::BuyBlackMarket{menu->buyer, offer.index}); return true; }
+        expect(false, "the black market offers " + std::string(item));
+        return false;
+    }
+    // The heroes of `types` in one fleet at `planet`: each goes there, then their fleets merge into the first one's.
+    bool gather(const std::vector<std::string_view>& group, std::string_view planet_name) {
+        for (const auto type : group) if (!send(type, planet_name)) return false;
+        const auto first = holders(group.front());
+        if (first.empty()) return false;
+        const auto target = first.front().id;
+        for (const auto type : group)
+            for (const auto& holder : holders(type)) if (holder.id != target) submit(gc::MergeFleets{holder.id, target});
+        return until([&] {
+            return std::all_of(group.begin(), group.end(), [&](const auto type) {
+                const auto at = holders(type);
+                return at.size() == 1 && at.front().id == target;
+            });
+        }, 300, "the heroes share one fleet");
+    }
+    [[nodiscard]] gc::corruption_fixture::Type corruption(std::string_view planet_name) const {
+        const auto now = snapshot();
+        if (const auto* state = now->economy_corruption())
+            for (const auto& row : state->planets) if (row.planet == planets.at(std::string(planet_name))) return row.corruption;
+        return gc::corruption_fixture::Type::none;
+    }
+    [[nodiscard]] std::string planet_name(const gc::PlanetId id) const {
+        for (const auto& [name, planet] : planets) if (planet == id) return name;
+        return {};
+    }
+    // The walk spends faster than a player would: before a purchase it waits, as a player does, for the credits.
+    [[nodiscard]] double credits() const {
+        if (const auto& economy = snapshot()->player_economy())
+            for (const auto& row : economy->players) if (row.player == player) return row.credits.raw() / static_cast<double>(1 << 24);
+        return 0.0;
+    }
+    bool afford(const double amount) { return until([&] { return credits() >= amount; }, 60000, std::to_string(static_cast<int>(amount)) + " credits"); }
     // A corruption uses up the Saboteur, so each planet needs a new one: bought at Ryloth, then waited for.
     bool build_saboteur() {
+        if (!afford(1500)) return false;
         submit(gc::ProductionCommand{planets.at("Ryloth"), types.at("Underworld_Saboteur_Team"), gc::ProductionAction::buy, gc::ProductionDomain::ground});
         return until([&] { return !holders("Underworld_Saboteur").empty(); }, 20000, "a Saboteur is built");
     }
@@ -338,6 +430,7 @@ struct Walk {
         std::map<gc::PlanetId, std::vector<eawr::sim::EntityId>> launches;
         for (const auto& holder : start) {
             if (holder.fleet && holder.planet == to) continue;
+            if (holder.planet == to) { submit(gc::LaunchFromSurface{{holder.id}, 0, 0}); continue; } // on the surface there: up to orbit
             const auto path = view::destination_path(*now, player, holder.planet, to, input_planets(*now), true);
             expect(path.has_value(), std::string(type) + " has a route to " + std::string(to_name));
             if (!path) return false;
@@ -364,8 +457,8 @@ struct Walk {
         if (!where || !host) return false;
         const auto now = snapshot();
         const auto tile = view::ability_drop_candidate(*now, player, where->dragged, *host, {}, planet);
-        expect(tile && tile->kind == gc::AbilityKind::corruption, "the Saboteur shows the corruption tile at " + std::string(planet_name));
-        if (!tile || tile->kind != gc::AbilityKind::corruption) return false;
+        expect(tile.has_value(), "the Saboteur shows an action tile at " + std::string(planet_name));
+        if (!tile) return false;
         submit(gc::PrepareGalacticAbility{tile->actor, planet, gc::AbilityKind::corruption});
         std::shared_ptr<const gc::GalacticSnapshot> held;
         const gc::CorruptionMenu* menu{};
@@ -374,6 +467,12 @@ struct Walk {
         submit(gc::CorruptionDialogOpened{planet});
         const gc::ObservedCorruptionChoice* chosen{};
         for (const auto& row : menu->choices) if (row.prepared.choice.type == type) chosen = &row;
+        if (chosen && !chosen->affordable && chosen->live_prepared) {
+            const double price = static_cast<double>(chosen->live_prepared->price.raw()) / static_cast<double>(1 << 24);
+            if (!afford(price)) return false;
+            held = snapshot(); menu = held->corruption_menu(); chosen = nullptr;
+            if (menu) for (const auto& row : menu->choices) if (row.prepared.choice.type == type) chosen = &row;
+        }
         const bool ready = chosen && chosen->live_prepared && chosen->affordable && chosen->units_satisfied && chosen->missions_satisfied
             && chosen->planets_satisfied;
         if (!ready && chosen)
@@ -386,11 +485,11 @@ struct Walk {
     }
 };
 
-// `tiny`: Mandalore's piracy mission wins by itself (piracy_overlay) and the walk goes on to the Yavin mission; otherwise the
-// stock piracy mission runs for two minutes.
+// `tiny`: the space missions win by themselves (missions_overlay) and the walk goes on through Act I; otherwise the stock
+// piracy mission runs for two minutes.
 void story_walk(bool tiny) {
     const Overlay folder{std::filesystem::current_path() / ("story-walk-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
-    const Installed installed(tiny ? piracy_overlay(folder) : base_mounts());
+    const Installed installed(tiny ? missions_overlay(folder) : base_mounts());
     const auto plan = installed.plan();
     const auto services = must(cp::prepare_live_campaign_services(*installed.files, installed.loaded.catalog, installed.data, installed.types, plan, "Normal_Default"));
     auto root = must(cp::CampaignRoot::create(plan, services));
@@ -402,6 +501,7 @@ void story_walk(bool tiny) {
     Walk walk(*root.game(), human, installed.player_of(plan, "Underworld"), executor);
     for (const auto& location : plan.locations()) if (location.planet) walk.planets.emplace(location.original_type, location.planet->id);
     for (const auto& binding : plan.type_bindings()) walk.types.emplace(binding.original_type, binding.id);
+    walk.market_items = must(cp::load_black_market_item_names(*installed.files));
     const auto report = [&] {
         for (const auto& line : walk.refused) std::cerr << "  refused: " << line << '\n';
         for (const auto& line : walk.battles) std::cerr << "  " << line << '\n';
@@ -446,8 +546,73 @@ void story_walk(bool tiny) {
     if (!walk.send("Tyber_Zann_Passenger", "Yavin")) {
         if (!walk.game.battle()) return report();
     }
-    walk.until([&] { return walk.reached("UNDERWORLD_ACTI_M02_START") && walk.game.battle() != nullptr; }, 3000,
-        "the Yavin mission's battle starts");
+    if (!walk.until([&] { return walk.reached("UNDERWORLD_ACTI_M02_START") && walk.game.battle() != nullptr; }, 3000,
+            "the Yavin mission's battle starts")) return report();
+    if (!walk.event("UNDERWORLD_MISSION_TWO_COMPLETED", 3000) || !walk.event("UP_M02_END_SCREEN", 600)) return report();
+    // The black market tutorial: Kuat corrupted with the black market, then Tyber Zann alone at Kuat buys the Disruptor tech.
+    if (!walk.event("UNDERWORLD_BLACK_MARKET_TUTORIAL_TASK_TEXT_00", 40000) || !walk.build_saboteur()
+        || !walk.send("Underworld_Saboteur", "Kuat") || !walk.corrupt(Type::black_market, "Kuat")
+        || !walk.event("CORRUPT_KUAT_FOR_BM_TUT") || !walk.event("UNDERWORLD_BLACK_MARKET_TUTORIAL_TASK_TEXT_01")) return report();
+    // Tyber's arrival event is perpetual (it re-arms when it fires), so the walk waits on the purchase instead.
+    if (!walk.send("Tyber_Zann_Passenger", "Kuat") || !walk.buy("Kuat", "Disruptor_Tech") || !walk.event("TYBER_ENTERS_BLACK_MARKET", 600)
+        || !walk.event("BUY_DISRUPTOR_TECH", 600)) return report();
+    if (!walk.event("UNDERWORLD_TASK_MESSAGE_SALEUCAMI_CORRUPT", 40000) || !walk.build_saboteur()
+        || !walk.send("Underworld_Saboteur", "Saleucami") || !walk.corrupt(Type::intimidation, "Saleucami")
+        || !walk.event("CORRUPT_SALEUCAMI_INTIMIDATION")) return report();
+    if (!walk.event("UNDERWORLD_SABOTAGE_TUTORIAL_ACTI_TASK_TEXT_01", 40000) || !walk.build_saboteur()
+        || !walk.send("Underworld_Saboteur", "Saleucami") || !walk.sabotage("Saleucami", "Hutt_Ground_Base_Shield")
+        || !walk.event("UNDERWORLD_SABOTAGE_TUTORIAL_ACTI_TASK_COMPLETED", 3000)) return report();
+    // Mission 3: Urai Fen lands on Saleucami; the landing starts the mission (WST-118), played as won (WST-116).
+    if (!walk.event("FLASH_SALEUCAMI_FOR_MISSION_03", 40000) || !walk.send("Urai_Fen", "Saleucami")) return report();
+    if (const auto urai = walk.holders("Urai_Fen"); !urai.empty()) walk.submit(gc::LandFleet{urai.front().id, walk.planets.at("Saleucami")});
+    if (!walk.event("UNDERWORLD_ACTI_M03_START", 600) || !walk.event("UNDERWORLD_MISSION_03_COMPLETED", 600)
+        || !walk.event("GIVE_SALEUCAMI_TO_UNDERWORLD", 600)) return report();
+    // Mission 4: Tyber Zann lands on Hypori.
+    if (!walk.event("UNDERWORLD_REVEAL_HYPORI", 40000) || !walk.send("Tyber_Zann_Passenger", "Hypori")) return report();
+    if (const auto tyber = walk.holders("Tyber_Zann_Passenger"); !tyber.empty()) walk.submit(gc::LandFleet{tyber.front().id, walk.planets.at("Hypori")});
+    if (!walk.event("UNDERWORLD_ACTI_M04_START", 600) || !walk.event("UNDERWORLD_MISSION_FOUR_COMPLETED", 600)
+        || !walk.event("GIVE_HYPORI_TO_UNDERWORLD", 600)) return report();
+
+    // Act II. The sabotage tutorial: a Saboteur alone reaches Dathomir; sabotage needs a corrupted planet (WGCH-77), so it
+    // corrupts Dathomir (racketeering), and a second one sabotages the long-range scanner.
+    if (!walk.event("UNDERWORLD_SABOTAGE_TUTORIAL_TASK_TEXT_00", 60000) || !walk.build_saboteur()
+        || !walk.send("Underworld_Saboteur", "Dathomir") || !walk.event("SABOTEUR_GETS_TO_DATHOMIR", 600)
+        || !walk.corrupt(Type::racketeering, "Dathomir")
+        || !walk.until([&] { return walk.corruption("Dathomir") != Type::none; }, 3000, "Dathomir is corrupted")
+        || !walk.build_saboteur() || !walk.send("Underworld_Saboteur", "Dathomir")
+        || !walk.sabotage("Dathomir", "Empire_Orbital_Long_Range_Scanner")
+        || !walk.event("UNDERWORLD_SABOTAGE_TUTORIAL_TASK_COMPLETED", 3000)) return report();
+    // Mission 6: Tyber Zann and Urai Fen, alone in one fleet, enter Dathomir.
+    if (!walk.event("A02M06_STORY_DIALOG_BEGIN", 60000)) return report();
+    if (const auto tyber = walk.holders("Tyber_Zann_Passenger"); tyber.empty()
+        || !walk.gather({"Tyber_Zann_Passenger", "Urai_Fen"}, walk.planet_name(tyber.front().planet))) return report();
+    if (!walk.send("Tyber_Zann_Passenger", "Dathomir")) return report();
+    if (!walk.event("UNDERWORLD_ACTII_M06_START", 600)
+        || !walk.event("UNDERWORLD_MISSION_SIX_COMPLETED", 600)) return report();
+    // Mission 7: Tyber Zann lands on Bespin.
+    if (!walk.event("UNDERWORLD_MISSION_07_REVEAL_BESPIN", 60000) || !walk.send("Tyber_Zann_Passenger", "Bespin_Story")) return report();
+    if (const auto tyber = walk.holders("Tyber_Zann_Passenger"); !tyber.empty()) walk.submit(gc::LandFleet{tyber.front().id, walk.planets.at("Bespin_Story")});
+    if (!walk.event("UNDERWORLD_ACTII_M07_START", 600) || !walk.event("UNDERWORLD_MISSION_07_COMPLETED", 600)) return report();
+    // Mission 9 (space): Tyber Zann enters Carida.
+    if (!walk.event("UNDERWORLD_MISSION_09_REVEAL_CARIDA", 60000) || !walk.send("Tyber_Zann_Passenger", "Carida")) return report();
+    if (!walk.until([&] { return walk.reached("UNDERWORLD_ACTII_M09_START") && walk.game.battle() != nullptr; }, 3000,
+            "the Carida mission's battle starts") || !walk.event("UNDERWORLD_MISSION_09_COMPLETED", 3000)) return report();
+    // The old Tyber Zann is removed (REMOVE_UNIT, WST-119) and Tyber with the Peacebringer takes his place.
+    if (!walk.event("SPAWN_NEW_TYBER_WITH_PEACEBRINGER", 3000)) return report();
+    expect(walk.holders("Tyber_Zann_Passenger").empty() && !walk.holders("Tyber_Zann").empty(),
+        "WST-40/119: the old Tyber Zann is removed with his transport; the new one is on the map");
+
+    // Act III. Mission 11: Tyber Zann, Urai Fen and Silri, alone in one fleet, enter Coruscant.
+    if (!walk.event("UNDERWORLD_A03M11_INTRO_DIALOG_08B", 80000)) return report();
+    if (const auto tyber = walk.holders("Tyber_Zann"); tyber.empty()
+        || !walk.gather({"Tyber_Zann", "Urai_Fen", "Silri"}, walk.planet_name(tyber.front().planet))) return report();
+    if (!walk.send("Tyber_Zann", "Coruscant") || !walk.event("UNDERWORLD_ACTII_M11_START", 600)
+        || !walk.event("UNDERWORLD_MISSION_11_COMPLETED", 600)) return report();
+    // Mission 12 (space): Tyber Zann enters Kuat; winning it wins the campaign.
+    if (!walk.event("STORY_DIALOG_ACTIII_MISSION_12", 80000) || !walk.send("Tyber_Zann", "Kuat")) return report();
+    if (!walk.until([&] { return walk.reached("UNDERWORLD_ACTII_M12_START") && walk.game.battle() != nullptr; }, 3000,
+            "the Kuat mission's battle starts") || !walk.event("UNDERWORLD_MISSION_12_COMPLETED", 3000)
+        || !walk.event("UNDERWORLD_WINS_THE_GAME", 600)) return report();
     report();
 }
 } // namespace

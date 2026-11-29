@@ -1907,6 +1907,49 @@ core::Result<void> GameSession::install_story(galactic::story::Config config, st
                 if (done = owner->story_notice({std::nullopt, std::move(moved), 0, 0, arrival.planet}); !done) return done;
             return done;
         });
+    // WST-118: a landing order asks the plots first, in the original's order: for each landing transport, whether an armed
+    // LINK_TACTICAL deploy or land-on event takes the landing over (for the type it represents, and the deploy events for
+    // each type it carries), then the transport is reported as landed (STORY_LAND_ON with its fleet, STORY_DEPLOY for the
+    // named hero it represents and each named hero it carries). When no transport was taken over, the planet alone is asked:
+    // a match refuses the invasion (STORY_INVASION_BOUNCED). Installed only when a plot holds such an event.
+    if (installed.has_event_type("STORY_LAND_ON") || installed.has_event_type("STORY_DEPLOY") || installed.has_event_type("STORY_INVASION_BOUNCED"))
+        impl_->world().set_landing_story_handler([owner = impl_.get()](const galactic::GalacticSession::LandingStoryNotice& landing) -> core::Result<bool> {
+            namespace st = galactic::story;
+            const auto at = owner->story_planets.find(landing.planet);
+            if (at == owner->story_planets.end() || !owner->story_engine) return core::Result<bool>::success(false);
+            const auto& planet = at->second;
+            const auto& engine = *owner->story_engine;
+            const auto name_of = [&](const galactic::TypeId type) {
+                const auto known = owner->story_types.find(type);
+                return known == owner->story_types.end() ? std::string{} : known->second;
+            };
+            st::Fleet fleet;
+            fleet.owner = landing.owner; fleet.direct_members = landing.direct_members;
+            for (const auto type : landing.fleet_types) if (auto name = name_of(type); !name.empty()) fleet.types.push_back(std::move(name));
+            const auto send = [&](const st::Travel kind, std::optional<std::string> hero) {
+                return owner->story_notice({std::nullopt, st::TravelNotice{kind, planet, fleet, std::move(hero)}, 0, 0, landing.planet});
+            };
+            bool taken = false;
+            for (const auto& transport : landing.transports) {
+                const auto represented = name_of(transport.represented);
+                const bool named = owner->story_heroes.count(transport.represented) != 0;
+                if (engine.landing_blocked(planet, represented, !named)) taken = true;
+                for (const auto type : transport.carried)
+                    if (const auto name = name_of(type); !name.empty() && engine.landing_blocked(planet, name, false)) taken = true;
+                if (auto told = send(st::Travel::land, std::nullopt); !told) return core::Result<bool>::failure(told.error());
+                if (named && !represented.empty())
+                    if (auto told = send(st::Travel::deploy_hero, represented); !told) return core::Result<bool>::failure(told.error());
+                for (const auto type : transport.carried) {
+                    if (owner->story_heroes.count(type) == 0) continue;
+                    if (auto told = send(st::Travel::deploy_hero, name_of(type)); !told) return core::Result<bool>::failure(told.error());
+                }
+            }
+            if (!taken && engine.landing_blocked(planet, std::nullopt, true)) {
+                if (auto told = send(st::Travel::invasion_bounced, std::nullopt); !told) return core::Result<bool>::failure(told.error());
+                return core::Result<bool>::success(true);
+            }
+            return core::Result<bool>::success(taken);
+        });
     // WST-33: a completed build reaches the plots as STORY_CONSTRUCT (every plot, the owner filter decides) and, for a
     // starbase, as STORY_CONSTRUCT_LEVEL (the builder's plots). Installed only when a plot holds such an event.
     if (installed.has_event_type("STORY_CONSTRUCT") || installed.has_event_type("STORY_CONSTRUCT_LEVEL"))

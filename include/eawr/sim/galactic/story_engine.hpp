@@ -268,6 +268,10 @@ public:
     // True when any loaded sub-plot, in any state, holds an event of this exact type name (definition-wide: a plot that
     // switches on later is still heard). The type of an event never changes after load.
     [[nodiscard]] bool has_event_type(std::string_view type) const;
+    // WST-118: whether an armed STORY_DEPLOY (and, with `land_on`, STORY_LAND_ON) event whose reward is LINK_TACTICAL turns a
+    // landing on `planet` into its story mission. `object` is the type a landing transport represents or the type of an object
+    // it carries; nullopt asks for the planet alone. Every active plot is asked.
+    [[nodiscard]] bool landing_blocked(std::string_view planet, std::optional<std::string_view> object, bool land_on) const;
 
     [[nodiscard]] const State& state() const noexcept;
     [[nodiscard]] core::Result<void> restore(State state);

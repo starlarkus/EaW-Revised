@@ -353,6 +353,22 @@ public:
     };
     using FleetStoryHandler = std::function<core::Result<void>(const FleetStoryNotice&)>;
     void set_fleet_story_handler(FleetStoryHandler);
+    // WST-118: a landing order (LandFleet, and the units LandUnits names) asks the story before anything lands. `transports`
+    // are the landing transports in fleet order, each with the type it represents (a transport the company it carries,
+    // WST-117) and the original types of what it carries; `fleet_types` and `direct_members` describe the landing fleet as an
+    // arrival does. The handler reports the landing to the plots and answers whether a plot took the landing over (its story
+    // mission) or refused it; then nothing lands and the transports stay in orbit.
+    struct LandingStoryNotice {
+        struct Transport { EntityId id{}; TypeId represented{}; std::vector<TypeId> carried; };
+        PlayerId owner{};
+        FleetId fleet{};
+        PlanetId planet{};
+        std::vector<Transport> transports;
+        std::vector<TypeId> fleet_types;
+        std::size_t direct_members{};
+    };
+    using LandingStoryHandler = std::function<core::Result<bool>(const LandingStoryNotice&)>;
+    void set_landing_story_handler(LandingStoryHandler);
     // WST-33 / WGEP-41: a completed production entry other than a technology: `built` for the object, and `base_level`
     // beside it for a starbase (level = its base level). Collected during the production service's ordered commit and
     // delivered after it, sorted by (planet, build, kind), so the order never depends on the worker count.

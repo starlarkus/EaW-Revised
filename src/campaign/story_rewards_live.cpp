@@ -132,6 +132,7 @@ private:
     core::Result<Outcome> black_market(gc::GalacticSession&, const st::Triggered&);
     core::Result<Outcome> corruption(gc::GalacticSession&, const st::Triggered&);
     core::Result<Outcome> planet_access(gc::GalacticSession&, const st::Triggered&);
+    core::Result<Outcome> remove_unit(gc::GalacticSession&, const st::Triggered&);
     core::Result<std::optional<gc::PlanetId>> destination(const gc::GalacticSnapshot&, gc::PlayerId,
         std::optional<gc::PlanetId> named, std::string& reason) const;
     core::Result<bool> spawn_one(gc::GalacticSession&, gc::PlayerId, gc::PlanetId, gc::TypeId, const sim::PartitionExecutor&);
@@ -152,6 +153,7 @@ core::Result<Outcome> Rewards::apply(gc::GalacticSession& world, const st::Trigg
     if (kind == "PLANET_FACTION") return planet_faction(world, record);
     if (kind == "REVEAL_PLANET" || kind == "SET_PLANET_RESTRICTED") return planet_access(world, record);
     if (kind == "GIVE_BLACK_MARKET") return black_market(world, record);
+    if (kind == "REMOVE_UNIT") return remove_unit(world, record);
     return declined("this reward type has no live owner yet");
 }
 
@@ -253,6 +255,49 @@ core::Result<Outcome> Rewards::spawn(gc::GalacticSession& world, const st::Trigg
         auto placed = spawn_one(world, record.owner, *site.value(), *unit, executor);
         if (!placed) return core::Result<Outcome>::failure(placed.error());
         if (!placed.value()) return declined("the placement produced no unit (WGM-132)");
+    }
+    return applied();
+}
+
+// WST-40: REMOVE_UNIT (1 type, 2 any text: every one) removes the first live object whose original type matches (lowest
+// identity first), or every one with parameter 2 set, with everything it carries; a carrier left holding nothing goes too
+// (WST-119). The removals are scripted despawns (journaled, no battle death). Cancelling a scheduled respawn of the type is
+// not wired yet: with no live object the reward is declined by name.
+core::Result<Outcome> Rewards::remove_unit(gc::GalacticSession& world, const st::Triggered& record) {
+    const auto removed = token(record, 0).empty() ? std::nullopt : type(token(record, 0));
+    if (!removed) return declined("names no registered original type (WST-40)");
+    const bool every = !token(record, 1).empty();
+    std::vector<sim::EntityId> matches;
+    for (const auto& actor : world.snapshot()->actor_records())
+        if (!actor.dead && !actor.delete_pending && actor.original_type == *removed) matches.push_back(actor.id);
+    std::sort(matches.begin(), matches.end());
+    if (matches.empty()) return declined("no live object of that type; cancelling its scheduled respawn is not wired yet (WST-40)");
+    if (!every) matches.resize(1);
+    const auto live = [&](const gc::GalacticSnapshot& snapshot, sim::EntityId id) -> const gc::CensusObject* {
+        for (const auto& actor : snapshot.actor_records()) if (actor.id == id && !actor.dead && !actor.delete_pending) return &actor;
+        return nullptr;
+    };
+    for (const auto id : matches) {
+        auto snapshot = world.snapshot();
+        const auto* object = live(*snapshot, id);
+        if (!object) continue; // already gone with an earlier match's carrier
+        auto container = object->container;
+        if (auto gone = world.despawn_script_object(id); !gone) return core::Result<Outcome>::failure(gone.error());
+        while (container) { // WST-119: a transport or team left empty goes too; fleets and planets keep their own rules
+            snapshot = world.snapshot();
+            const auto fleets = snapshot->fleets();
+            const auto planets_now = snapshot->planets();
+            if (std::any_of(fleets.begin(), fleets.end(), [&](const auto& fleet) { return fleet.id == container; })
+                || std::any_of(planets_now.begin(), planets_now.end(), [&](const auto& planet) { return planet.id == container; })) break;
+            const auto* carrier = live(*snapshot, container);
+            if (!carrier) break;
+            const auto actors = snapshot->actor_records();
+            if (std::any_of(actors.begin(), actors.end(), [&](const auto& actor) {
+                    return actor.container == container && actor.id != container && !actor.dead && !actor.delete_pending; })) break;
+            const auto next = carrier->container;
+            if (auto gone = world.despawn_script_object(container); !gone) return core::Result<Outcome>::failure(gone.error());
+            container = next;
+        }
     }
     return applied();
 }
