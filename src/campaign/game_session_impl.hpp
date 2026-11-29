@@ -63,6 +63,7 @@ public:
     std::map<galactic::PlayerId, std::string> story_factions;
     std::map<galactic::TypeId, std::string> story_types; // WST-31: fleet contents by authored type name
     std::set<galactic::TypeId> story_heroes; // WST-31: the types that count as heroes for STORY_MOVE (named heroes)
+    std::vector<std::string> story_market_items; // WST-113: black-market item names by registration ordinal (1-based)
     std::vector<GameStoryNotice> story_notices; // current publication only, never saved/hashed
     core::Result<void> story_notice(GameStoryNotice notice);
     // GuiClick and CorruptionDialogOpened commands share the per-seat/tick bound; never saved or hashed.

@@ -1047,6 +1047,7 @@ core::Result<void> install_live_conflict_adapters(GameSession& game, const vfs::
     // #683 part 2: the galaxy-changing rewards of those plots (WST-40/41/64) and their journal replayer.
     auto market_names = load_black_market_item_names(filesystem);
     if (!market_names) return core::Result<void>::failure(market_names.error());
+    game.set_story_market_items(market_names.value()); // WST-113: STORY_BUY_BLACK_MARKET names the item
     if (auto bound = bind_story_rewards(game, plan, data, std::move(market_names).value()); !bound) return bound;
     detail.emplace("prep.ai_usability.conflict_setup.auto_resolver");
     const auto& census = game.galaxy().setup().census;

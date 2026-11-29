@@ -140,8 +140,14 @@ to be an agreed tick. So the story keeps its own lines and the presentation repo
   listed as "cannot fire"; a `STORY_CONSTRUCT_LEVEL` that names a ground base is listed the same way (only a starbase completion sends a level); tactical build-pad construction is not announced (M4); losses outside a battle result
   (abilities, planet ruins, script despawns) are not announced; `STORY_ACCUMULATE` has no emitter, the credit hook is single
   owner (the AI's) and a general credit-change notice does not exist: WST-U18.
-- **Later evaluators.** The galactic event types of WST-31..39 not named above (accumulate, retreat and victory,
-  corruption, generic notices, view) are listed in `Engine::unavailable()` as "no evaluator yet".
+- **Corruption, black market and sabotage (WST-111..113).** `STORY_CORRUPTION_CHANGED` and the corruption missions'
+  complete and failed events are evaluated from the corruption owner's notices. `STORY_GENERIC`, `STORY_BUY_BLACK_MARKET` and
+  `STORY_GALACTIC_SABOTAGE` use the click evaluator; the world's ability story hook (`set_ability_story_handler`, installed
+  only when a plot holds one of them) tells a human player's black-market and sabotage menus opening, a human player's
+  purchase (named through `set_story_market_items`) and any sabotaged structure. `battle_end_closed` (WST-114) has no
+  emitter until story missions have their battle-end screen.
+- **Later evaluators.** The galactic event types of WST-31..39 not named above (accumulate, retreat and victory, view) are
+  listed in `Engine::unavailable()` as "no evaluator yet".
 - **Lua.** `Lua_Script` names are stored with their sub-plot; the `Story_Event_Trigger` callback of WST-20 step 3 and the
   story Lua service of WST-54 belong to the Lua story host.
 - **Graph rewards (WST-102..106).** `SET_FLAG`, `INCREMENT_FLAG`, `DISABLE_STORY_EVENT` and `DISABLE_BRANCH` without their

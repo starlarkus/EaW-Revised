@@ -1343,6 +1343,7 @@ void GameSession::set_story_identities(std::map<galactic::PlanetId, std::string>
     impl_->story_planets = std::move(planets); impl_->story_factions = std::move(factions);
     impl_->story_types = std::move(types); impl_->story_heroes = std::move(heroes);
 }
+void GameSession::set_story_market_items(std::vector<std::string> names) { impl_->story_market_items = std::move(names); }
 std::vector<GameStoryNotice> GameTick::observer_story_notices(galactic::PlayerId player) const {
     std::vector<GameStoryNotice> notices;
     if (!player) return notices;
@@ -1783,6 +1784,30 @@ core::Result<void> GameSession::install_story(galactic::story::Config config, st
                 if (auto told = owner->story_notice({std::nullopt, std::move(hero), 0, 0, lost.planet}); !told) return told;
             }
             return core::Result<void>::success();
+        });
+    // WST-111/113: the black-market and sabotage moments reach every plot: the menus opening as STORY_GENERIC
+    // ("open_black_market_menu", "open_galactic_sabotage_menu"), a purchase as STORY_BUY_BLACK_MARKET (the item's name) and a
+    // sabotaged structure as STORY_GALACTIC_SABOTAGE (its type). Installed only when a plot holds one of those events.
+    if (installed.has_event_type("STORY_GENERIC") || installed.has_event_type("STORY_BUY_BLACK_MARKET")
+        || installed.has_event_type("STORY_GALACTIC_SABOTAGE"))
+        impl_->world().set_ability_story_handler([owner = impl_.get()](const galactic::GalacticSession::AbilityStoryNotice& moment) -> core::Result<void> {
+            using Kind = galactic::GalacticSession::AbilityStoryNotice::Kind;
+            galactic::story::TextNotice notice;
+            switch (moment.kind) {
+            case Kind::black_market_opened: notice = {galactic::story::Text::generic, "open_black_market_menu", std::nullopt}; break;
+            case Kind::sabotage_opened: notice = {galactic::story::Text::generic, "open_galactic_sabotage_menu", std::nullopt}; break;
+            case Kind::black_market_bought:
+                if (moment.subject == 0 || moment.subject > owner->story_market_items.size()) return core::Result<void>::success();
+                notice = {galactic::story::Text::black_market, owner->story_market_items[moment.subject - 1], std::nullopt};
+                break;
+            case Kind::structure_sabotaged: {
+                const auto type = owner->story_types.find(static_cast<galactic::TypeId>(moment.subject));
+                if (type == owner->story_types.end()) return core::Result<void>::success();
+                notice = {galactic::story::Text::sabotage, type->second, std::nullopt};
+                break;
+            }
+            }
+            return owner->story_notice({std::nullopt, std::move(notice), 0, 0, moment.planet});
         });
     // One line per loader note and engine refusal; refused or evaluator-less events are counted per kind and reason.
     impl_->story_notes = std::move(notes);

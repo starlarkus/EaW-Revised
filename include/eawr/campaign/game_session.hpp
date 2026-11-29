@@ -366,6 +366,9 @@ public:
     void set_story_identities(std::map<sim::galactic::PlanetId, std::string> planets,
         std::map<sim::galactic::PlayerId, std::string> factions, std::map<sim::galactic::TypeId, std::string> types = {},
         std::set<sim::galactic::TypeId> heroes = {});
+    // WST-113: the registered black-market item names in registration order (the item with ordinal N is names[N - 1]), for the
+    // STORY_BUY_BLACK_MARKET notice; rebuilt on load like the identities, never saved.
+    void set_story_market_items(std::vector<std::string> names);
     void set_technology_notice_handler(sim::galactic::GalacticSession::TechnologyNoticeHandler);
     // WGS-07/WGS-140: install the loaded plots before the first step (or before a checkpoint restore
     // fills the saved state). Fails when plots are already installed or the session has stepped.

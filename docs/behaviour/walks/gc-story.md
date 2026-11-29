@@ -353,6 +353,26 @@ not reach the story; no stock plot waits for one. A galactic line still queued w
 view, where the original would deliver its completion to the battle's story. The battle-end dialogs' pending-event flush
 (WST-59/72) and the command-bar movie of `MULTIMEDIA` (parameter 9) are not implemented.
 
+## Corruption, black-market and sabotage notices
+
+Source: **retail build** (the 64-bit executable, static read, 2026-11-28, GNO-E01..E03).
+
+| ID | Rule and conditions | Source |
+|---|---|---|
+| WST-112 | **`STORY_CORRUPTION_CHANGED`** (and the corruption missions' `STORY_CORRUPTION_TACTICAL_COMPLETE` and `STORY_CORRUPTION_TACTICAL_FAILED`, which share its evaluator): `Event_Param1` is the planet list and `Event_Param2` a corruption keyword read through the shared name table exactly as spelled (WST-08): `CORRUPTION_NONE`, `INTIMIDATION`, `PIRACY`, `KIDNAPPING`, `RACKETEERING`, `CORRUPT_MILITIA`, `BRIBERY`, `BLACK_MARKET`, `BONDED_CITIZENS`, `CORRUPTION_ANY`; absent means `CORRUPTION_ANY`, and a spelling outside the table reads as the table's fallback, which is `INTIMIDATION`. A planet's corruption taking hold sends the notice with its kind, and a corruption ending sends it with `CORRUPTION_NONE`, to every active sub-plot. The event fires when the notice's kind equals its keyword, or its keyword is `CORRUPTION_ANY` and the notice's kind is not `CORRUPTION_NONE`, and the planet is in its list; an empty list never fires. | retail build GNO-E01 |
+| WST-113 | **Black-market and sabotage notices**, each to every active sub-plot: `STORY_GENERIC` `open_black_market_menu` when the black-market panel opens for the local player, and `open_galactic_sabotage_menu` when the sabotage panel does; `STORY_BUY_BLACK_MARKET` with the item's name when that player picks an item (sent with the purchase order); `STORY_GALACTIC_SABOTAGE` with the structure's type name when a sabotage destroys it, by any player, after the removal and before the saboteur pays. The panels exist only on the acting player's machine, so an AI's purchases and menus send nothing. | retail build GNO-E02 |
+| WST-114 | **`battle_end_closed`.** Closing the battle-end screen runs the pending-event flush of WST-72 and then sends `STORY_GENERIC` `battle_end_closed`. When a battle queued meanwhile takes the screen's place, the screen never opens: the flush runs at once and the notice is sent at the next story service. (This narrows WST-59: the flush on the way in belongs to that skipped screen, not to every opening.) | retail build GNO-E03 |
+
+Remake: the corruption notices come from the corruption owner (taking hold and ending, and the missions' results); the
+black-market and sabotage notices come from a world hook at a successful preparation, purchase or sabotage, installed only
+when a plot holds one of those event types. A purchase is told when it executes at its tick rather than at the click; a
+purchase that execution refuses therefore tells nothing. WST-114 belongs to the battle-end screen of story missions and is
+not implemented yet.
+
+Cases: GNO-C1, the string events and every corruption keyword path, including the fallback spelling and an empty planet
+list (`text_and_corruption_events`). GNO-C2, a human saboteur's menu and a sabotaged structure in a game session
+(`story_moments` in the sabotage tests).
+
 ## Story summary pause
 
 | ID | Rule and conditions | Source |

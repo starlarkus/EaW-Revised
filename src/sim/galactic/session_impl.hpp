@@ -430,6 +430,7 @@ public:
     FleetStoryHandler fleet_story_handler; // WST-31: announces jump arrivals and bounces, in a fixed order
     ConstructStoryHandler construct_story_handler; // WST-33: completed builds, in a fixed order
     LossStoryHandler loss_story_handler;           // WST-34: battle losses, in ascending object id
+    AbilityStoryHandler ability_story_handler;     // WST-113: black-market and sabotage moments, in command order
     std::vector<NativeEffect> native_effects;
     std::vector<NativeEffect> native_replay;
     std::size_t native_replay_cursor{};

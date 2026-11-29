@@ -1212,6 +1212,46 @@ void speech_queue() {
     expect(!other.restore(broken), "a saved line cannot be newer than the last id issued");
 }
 
+// WST-111/112: STORY_GENERIC, STORY_BUY_BLACK_MARKET and STORY_GALACTIC_SABOTAGE use the string evaluator; STORY_CORRUPTION_CHANGED
+// needs a listed planet and the notice's kind, or CORRUPTION_ANY for any kind but none.
+void text_and_corruption_events() {
+    const auto corruption = [](const char* name, std::vector<std::string> planets, std::vector<std::string> kind = {}) {
+        auto e = make(name, "STORY_CORRUPTION_CHANGED", std::move(planets));
+        e.params[1] = std::move(kind);
+        return e;
+    };
+    auto f = engine({sub("S.xml", 1, {make("GEN", "STORY_GENERIC", {"Open_Black_Market_Menu"}), make("BUY", "STORY_BUY_BLACK_MARKET", {"disruptor_tech"}),
+        make("SAB", "STORY_GALACTIC_SABOTAGE", {"Hutt_Ground_Base_Shield"}), corruption("ANY", {"Kuat"}),
+        corruption("PIR", {"Shola", "Mandalore"}, {"PIRACY"}), corruption("NONE", {"Kuat"}, {"CORRUPTION_NONE"}),
+        corruption("ODD", {"Taris"}, {"piracy"}), // not in the table as spelled: reads as INTIMIDATION (WST-08)
+        corruption("NOWHERE", {}), make("DONE", "STORY_CORRUPTION_TACTICAL_COMPLETE", {"Kuat"})})});
+    for (const auto& row : f.unavailable())
+        expect(row.what.rfind("STORY_CORRUPTION", 0) != 0 && row.what != "STORY_GENERIC" && row.what != "STORY_BUY_BLACK_MARKET"
+            && row.what != "STORY_GALACTIC_SABOTAGE", "WST-111/112 these event types have evaluators");
+    take(f.notify(std::nullopt, st::TextNotice{st::Text::generic, "open_black_market_menu", std::nullopt}));
+    take(f.notify(std::nullopt, st::TextNotice{st::Text::black_market, "Disruptor_Tech", std::nullopt}));
+    take(f.notify(std::nullopt, st::TextNotice{st::Text::sabotage, "Hutt_Ground_Base_Shield", std::nullopt}));
+    expect(f.triggered("S.xml", "GEN") && f.triggered("S.xml", "BUY") && f.triggered("S.xml", "SAB"),
+        "WST-111 a generic notice, a purchase and a sabotage fire the events that list their names");
+    const auto corrupt = [&](std::string planet, std::string kind, st::Corruption what = st::Corruption::changed) {
+        take(f.notify(std::nullopt, st::CorruptionNotice{what, std::move(planet), std::move(kind)}));
+    };
+    corrupt("Kuat", "CORRUPTION_NONE");
+    expect(f.triggered("S.xml", "NONE") && !f.triggered("S.xml", "ANY"), "WST-112 a removed corruption fires CORRUPTION_NONE, not the default ANY");
+    corrupt("Shola", "CORRUPTION_RACKETEERING");
+    expect(!f.triggered("S.xml", "PIR"), "another kind does not fire");
+    corrupt("mandalore", "CORRUPTION_PIRACY");
+    expect(f.triggered("S.xml", "PIR"), "the listed kind on a listed planet fires");
+    corrupt("Kuat", "CORRUPTION_BLACK_MARKET");
+    expect(f.triggered("S.xml", "ANY") && !f.triggered("S.xml", "DONE"), "an absent kind is CORRUPTION_ANY; a change is not a mission completion");
+    corrupt("Taris", "CORRUPTION_PIRACY");
+    expect(!f.triggered("S.xml", "ODD"), "a keyword spelled outside the table reads as INTIMIDATION");
+    corrupt("Taris", "CORRUPTION_INTIMIDATION");
+    expect(f.triggered("S.xml", "ODD") && !f.triggered("S.xml", "NOWHERE"), "and fires for it; an empty planet list never fires");
+    corrupt("Kuat", "CORRUPTION_PIRACY", st::Corruption::complete);
+    expect(f.triggered("S.xml", "DONE"), "a corruption mission's completion uses the same test");
+}
+
 // The session: SPEECH and MULTIMEDIA queue story lines, the StorySpeechDone order finishes the front one at the agreed tick, and
 // a kill reports every queued line done, running the rewards that triggers before the new line is queued (WST-74).
 void speech_in_the_session() {
@@ -2073,7 +2113,7 @@ int case_galactic_story_engine_tests(int argc, char** argv) {
         loader(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
         campaign_story_routes(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
         battle_events(); battle_perpetual_and_classes(); conquest_events(); loss_events(); counters_save_and_digest(); counter_restart_after_lua_edit(); travel_events(); move_events(); hero_moves_per_arrival(); hero_defeat_events(); construct_events();
-        session(); counters_in_the_game_checkpoint(); speech_queue(); speech_in_the_session(); holocron_goals(); forced_clicks(); story_pause_toggle(); story_hud_requests(); story_lock_release(); story_objectives(); story_goal_rewards(); click_every_control(); session_rewards(); published_story_fault();
+        session(); counters_in_the_game_checkpoint(); speech_queue(); speech_in_the_session(); text_and_corruption_events(); holocron_goals(); forced_clicks(); story_pause_toggle(); story_hud_requests(); story_lock_release(); story_objectives(); story_goal_rewards(); click_every_control(); session_rewards(); published_story_fault();
     } catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
     return galactic_test::failures ? 1 : 0;
 }

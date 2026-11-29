@@ -378,6 +378,18 @@ public:
     };
     using LossStoryHandler = std::function<core::Result<void>(const LossStoryNotice&)>;
     void set_loss_story_handler(LossStoryHandler);
+    // WST-113: the story moments of the black market and sabotage, in command order: a human player's black-market or
+    // sabotage menu opened (a successful preparation), a human player's purchase (`subject` = the item's 1-based registration
+    // ordinal), and a structure sabotaged by any player (`subject` = its type), told after the removal and before the payment.
+    struct AbilityStoryNotice {
+        enum class Kind : std::uint8_t { black_market_opened, black_market_bought, sabotage_opened, structure_sabotaged };
+        Kind kind{};
+        PlayerId player{};
+        PlanetId planet{};
+        std::uint64_t subject{};
+    };
+    using AbilityStoryHandler = std::function<core::Result<void>(const AbilityStoryNotice&)>;
+    void set_ability_story_handler(AbilityStoryHandler);
     // Reconstruction applies recorded effects without invoking AI decisions.
     // Typed owners retain validation and consume world-service notices in place.
     [[nodiscard]] core::Result<void> append_native_effect(NativeEffectKind, std::vector<std::uint8_t>,

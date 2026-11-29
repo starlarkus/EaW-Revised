@@ -78,9 +78,9 @@ constexpr std::string_view known_rewards[] = {
     "TUTORIAL_PLAYER", "SET_ADVISOR", "PAUSE_GAME", "PAUSE_GALACTIC", "UNPAUSE_GALACTIC", "PAUSE_GALACTIC_GAME",
     "SWITCH_SIDES", "SWITCH_CONTROL", "TRIGGER_AI", "SET_WEATHER", "INFORMATION", "ENABLE_EVENT", "DISABLE_EVENT"};
 
-enum class Kind : std::uint8_t { trigger, elapsed, flag, tech, click, open_corruption, ai_notification, speech_done, win, lose, conquer,
-    conquer_count, destroy, destroy_base, defeat_hero, enter, move_hero, fleet_bounced, invasion_bounced, construct, construct_level, tactical,
-    pending };
+enum class Kind : std::uint8_t { trigger, elapsed, flag, tech, click, open_corruption, ai_notification, speech_done, generic, black_market,
+    sabotage, corruption_changed, corruption_complete, corruption_failed, win, lose, conquer, conquer_count, destroy, destroy_base, defeat_hero,
+    enter, move_hero, fleet_bounced, invasion_bounced, construct, construct_level, tactical, pending };
 
 Kind kind_of(std::string_view type) noexcept {
     if (type == "STORY_TRIGGER") return Kind::trigger;
@@ -91,6 +91,12 @@ Kind kind_of(std::string_view type) noexcept {
     if (type == "STORY_CLICK_GUI") return Kind::click; // WST-37
     if (type == "STORY_AI_NOTIFICATION") return Kind::ai_notification; // WST-37, WST-55
     if (type == "STORY_SPEECH_DONE") return Kind::speech_done; // WST-109, WST-111
+    if (type == "STORY_GENERIC") return Kind::generic; // WST-111
+    if (type == "STORY_BUY_BLACK_MARKET") return Kind::black_market;
+    if (type == "STORY_GALACTIC_SABOTAGE") return Kind::sabotage;
+    if (type == "STORY_CORRUPTION_CHANGED") return Kind::corruption_changed; // WST-112
+    if (type == "STORY_CORRUPTION_TACTICAL_COMPLETE") return Kind::corruption_complete;
+    if (type == "STORY_CORRUPTION_TACTICAL_FAILED") return Kind::corruption_failed;
     if (type == "STORY_WIN_BATTLES") return Kind::win; // WST-35
     if (type == "STORY_LOSE_BATTLES") return Kind::lose;
     if (type == "STORY_CONQUER") return Kind::conquer; // WST-32
@@ -189,6 +195,27 @@ bool planet_listed(const std::vector<std::string>& tokens, std::string_view plan
     if (tokens.empty()) return true;
     const auto wanted = upper(planet);
     return std::any_of(tokens.begin(), tokens.end(), [&](const std::string& name) { return upper(name) == wanted; });
+}
+
+// WST-112: corruption kinds as numbers. The event's keyword (Event_Param2) is read through the shared name table, exact
+// spelling (WST-08): absent is CORRUPTION_ANY, a spelling outside the corruption rows reads as the table's fallback 0. The
+// session's corruption notices spell each kind with the CORRUPTION_ prefix.
+constexpr int corruption_none = -1, corruption_any = 8;
+int corruption_keyword(const std::vector<std::string>& tokens) noexcept {
+    if (tokens.empty()) return corruption_any;
+    constexpr std::pair<std::string_view, int> table[] = {{"CORRUPTION_NONE", corruption_none}, {"INTIMIDATION", 0}, {"PIRACY", 1},
+        {"KIDNAPPING", 2}, {"RACKETEERING", 3}, {"CORRUPT_MILITIA", 4}, {"BRIBERY", 5}, {"BLACK_MARKET", 6}, {"BONDED_CITIZENS", 7},
+        {"CORRUPTION_ANY", corruption_any}};
+    for (const auto& [name, value] : table) if (tokens.front() == name) return value;
+    return 0;
+}
+std::optional<int> corruption_notice_kind(std::string_view text) noexcept {
+    constexpr std::string_view names[] = {"CORRUPTION_INTIMIDATION", "CORRUPTION_PIRACY", "CORRUPTION_KIDNAPPING",
+        "CORRUPTION_RACKETEERING", "CORRUPTION_CORRUPT_MILITIA", "CORRUPTION_BRIBERY", "CORRUPTION_BLACK_MARKET",
+        "CORRUPTION_BONDED_CITIZENS"};
+    if (text == "CORRUPTION_NONE") return corruption_none;
+    for (std::size_t i = 0; i < std::size(names); ++i) if (text == names[i]) return static_cast<int>(i);
+    return std::nullopt;
 }
 
 struct Index {
@@ -343,6 +370,7 @@ struct Engine::Impl {
     core::Result<void> dispatch_tech(std::optional<Player> player, std::int64_t level);
     core::Result<void> dispatch_click(std::optional<Player> player, std::string_view component, Kind kind = Kind::click);
     core::Result<void> dispatch_ai_notification(std::optional<Player> player, const TextNotice& notice);
+    core::Result<void> dispatch_corruption(std::optional<Player> player, const CorruptionNotice& notice, Kind kind);
     // WST-32/34/35: `step(s, e)` decides whether one eligible event of the kind fires for the notice (and counts it).
     template <class Step> core::Result<void> dispatch_counting(std::optional<Player> player, Kind kind, Step&& step);
     core::Result<void> dispatch_battle(std::optional<Player> player, const BattleNotice& notice);
@@ -587,7 +615,8 @@ core::Result<void> Engine::Impl::dispatch_tech(std::optional<Player> player, std
 
 // WST-37: a clicked component fires every STORY_CLICK_GUI event of the target player whose Event_Param1 list names it
 // (case-insensitive). Each event follows the ordinary eligibility rules, so a spent one-shot event stays quiet. WST-111: the
-// same string evaluator serves STORY_SPEECH_DONE (the finished speech's name) and STORY_OPEN_CORRUPTION.
+// same string evaluator serves STORY_SPEECH_DONE (the finished speech's name), STORY_GENERIC, STORY_BUY_BLACK_MARKET (the
+// item), STORY_GALACTIC_SABOTAGE (the structure type) and STORY_OPEN_CORRUPTION.
 core::Result<void> Engine::Impl::dispatch_click(std::optional<Player> player, std::string_view component, const Kind kind) {
     const auto wanted = upper(std::string(component));
     for (const auto s : subplot_walk) {
@@ -619,6 +648,26 @@ core::Result<void> Engine::Impl::dispatch_ai_notification(std::optional<Player> 
             wanted.text = upper(notice.text);
             if (wanted.planet) wanted.planet = upper(*wanted.planet);
             if (!matches_ai(wanted, planets, texts)) continue;
+            if (auto done = trigger(s, e, false, 0); !done) return done;
+        }
+    }
+    return ok();
+}
+
+// WST-112: a corruption that took hold (or was removed, CORRUPTION_NONE) fires the events whose planet list (Event_Param1) names
+// the planet and whose kind (Event_Param2) is the notice's, or CORRUPTION_ANY for any corruption but none. An empty planet list
+// never fires. The tactical corruption missions' complete and failed notices use the same test.
+core::Result<void> Engine::Impl::dispatch_corruption(std::optional<Player> player, const CorruptionNotice& notice, const Kind kind) {
+    const auto value = corruption_notice_kind(notice.corruption);
+    if (!value || notice.planet.empty()) return ok();
+    for (const auto s : subplot_walk) {
+        if (!state.subplots[s].active || (player && defs[s].owner != *player)) continue; // WST-14
+        for (const auto e : event_walk[s]) {
+            if (index[s][e].kind != kind || !eligible(s, e)) continue;
+            const auto& params = defs[s].events[e].params;
+            if (params[0].empty() || !planet_listed(params[0], notice.planet)) continue;
+            const auto wanted = corruption_keyword(params[1]);
+            if (*value != wanted && !(wanted == corruption_any && *value != corruption_none)) continue;
             if (auto done = trigger(s, e, false, 0); !done) return done;
         }
     }
@@ -886,7 +935,7 @@ core::Result<Engine> Engine::create(Config config, std::vector<PlotRecord> plots
                     "evaluated, but the session emits no refused-invasion notice yet: the event cannot fire"});
             else if (index.kind == Kind::pending)
                 impl->unavailable.push_back({defs[s].owner, defs[s].name, def.name, def.type,
-                    "no evaluator yet (the story engine evaluates STORY_TRIGGER, STORY_ELAPSED, STORY_FLAG, STORY_TECH_LEVEL, STORY_CLICK_GUI, STORY_OPEN_CORRUPTION, STORY_AI_NOTIFICATION, STORY_SPEECH_DONE, STORY_WIN_BATTLES, STORY_LOSE_BATTLES, STORY_CONQUER, STORY_CONQUER_COUNT, STORY_DESTROY, STORY_DESTROY_BASE, STORY_DEFEAT_HERO, STORY_ENTER, STORY_MOVE, STORY_FLEET_BOUNCED, STORY_INVASION_BOUNCED, STORY_CONSTRUCT and STORY_CONSTRUCT_LEVEL)"});
+                    "no evaluator yet (the story engine evaluates STORY_TRIGGER, STORY_ELAPSED, STORY_FLAG, STORY_TECH_LEVEL, STORY_CLICK_GUI, STORY_OPEN_CORRUPTION, STORY_AI_NOTIFICATION, STORY_SPEECH_DONE, STORY_GENERIC, STORY_BUY_BLACK_MARKET, STORY_GALACTIC_SABOTAGE, STORY_CORRUPTION_CHANGED, STORY_CORRUPTION_TACTICAL_COMPLETE, STORY_CORRUPTION_TACTICAL_FAILED, STORY_WIN_BATTLES, STORY_LOSE_BATTLES, STORY_CONQUER, STORY_CONQUER_COUNT, STORY_DESTROY, STORY_DESTROY_BASE, STORY_DEFEAT_HERO, STORY_ENTER, STORY_MOVE, STORY_FLEET_BOUNCED, STORY_INVASION_BOUNCED, STORY_CONSTRUCT and STORY_CONSTRUCT_LEVEL)"});
             if (tactical_reward_type(def.reward_type))
                 impl->unavailable.push_back({defs[s].owner, defs[s].name, def.name, def.reward_type, std::string(land_battle_refusal)});
             else if (!def.reward_type.empty() && std::find(std::begin(known_rewards), std::end(known_rewards), def.reward_type) == std::end(known_rewards))
@@ -924,6 +973,15 @@ core::Result<void> Engine::notify(std::optional<Player> player, const Payload& p
         return impl_->dispatch_ai_notification(player, *text);
     if (const auto* text = std::get_if<TextNotice>(&payload); text && text->kind == Text::speech_done) // WST-109
         return impl_->dispatch_click(player, text->text, Kind::speech_done);
+    if (const auto* text = std::get_if<TextNotice>(&payload); text && text->kind == Text::generic) // WST-111
+        return impl_->dispatch_click(player, text->text, Kind::generic);
+    if (const auto* text = std::get_if<TextNotice>(&payload); text && text->kind == Text::black_market)
+        return impl_->dispatch_click(player, text->text, Kind::black_market);
+    if (const auto* text = std::get_if<TextNotice>(&payload); text && text->kind == Text::sabotage)
+        return impl_->dispatch_click(player, text->text, Kind::sabotage);
+    if (const auto* corruption = std::get_if<CorruptionNotice>(&payload)) // WST-112
+        return impl_->dispatch_corruption(player, *corruption, corruption->kind == Corruption::changed ? Kind::corruption_changed
+            : corruption->kind == Corruption::complete ? Kind::corruption_complete : Kind::corruption_failed);
     if (const auto* battle = std::get_if<BattleNotice>(&payload)) return impl_->dispatch_battle(player, *battle); // WST-35
     if (const auto* conquest = std::get_if<ConquestNotice>(&payload)) return impl_->dispatch_conquest(player, *conquest); // WST-32
     if (std::holds_alternative<ConquestCountNotice>(payload)) return impl_->dispatch_conquest_count(player);
