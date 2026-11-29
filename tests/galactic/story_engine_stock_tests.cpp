@@ -410,6 +410,30 @@ void story_campaign_opening() {
     expect(spoken >= 4, "WST-109: the tutorial's speech lines end and the next ones follow");
     expect(std::any_of(notes.begin(), notes.end(), [](const auto& text) { return text.find("WST-116") != std::string::npos; }),
         "WST-116: the skip is reported");
+    // WGUI-130/WST-42: the opening reveals the act's planets to the local player and restricts Mandalore.
+    std::map<std::string, gc::PlanetId> planets;
+    for (const auto& location : plan.locations()) if (location.planet) planets.emplace(location.original_type, location.planet->id);
+    const auto snapshot = game->galaxy().snapshot();
+    const auto access = [&](std::string_view name) -> std::optional<gc::PlanetAccess> {
+        const auto at = planets.find(std::string(name));
+        if (at == planets.end() || !snapshot->planet_access()) return std::nullopt;
+        for (const auto& row : snapshot->planet_access()->planets) if (row.planet == at->second) return row;
+        return std::nullopt;
+    };
+    const auto discovered = [&](std::string_view name) {
+        const auto at = planets.find(std::string(name));
+        if (at == planets.end() || !snapshot->observer()) return false;
+        for (const auto& row : snapshot->observer()->records)
+            if (row.player == snapshot->observer()->solo_reference_human && row.planet == at->second) return row.discovered;
+        return false;
+    };
+    for (const char* name : {"Honoghr_Story", "Kessel", "Ryloth", "Shola", "NalHutta_Story"}) {
+        const auto row = access(name);
+        expect(row && row->local_revealed == std::optional<bool>(true) && discovered(name),
+            std::string("WGUI-130: REVEAL_PLANET discovers ") + name + " for the local player");
+    }
+    const auto mandalore = access("Mandalore_Story");
+    expect(mandalore && mandalore->restricted, "WST-42: SET_PLANET_RESTRICTED restricts Mandalore until the piracy mission");
 }
 } // namespace
 

@@ -43,7 +43,13 @@ records what the engine runs today and the decisions it makes while rules are op
     removed and it goes to the faction's active player at full control. Planet and faction are read from the plot, so any
     planet the galaxy has takes part (the Remake corner "Dummy" planets are ordinary planets to this reward). An unknown
     planet, a faction with no active player or an empty planet parameter is refused with its reason.
-  Every applied reward is a journaled native effect (kind 12 for tech, 19 for locks, 20 for spawns, credits and planet gifts), so a recording
+  - `REVEAL_PLANET` (planet, flag; WGUI-130): sets or clears the local player's discovery of the planet (a reveal refreshes
+    that record's intelligence) and records the same value as the planet's story reveal override, which the AI's planet
+    usability reads (WGA-127). `SET_PLANET_RESTRICTED` (planet, on/off; WST-42): sets the planet's access restriction, kept
+    until the reward runs again. Only the AI reads it so far; fleets are not bounced yet (WGM-31). Its third parameter
+    (restrict all abilities) is not applied and is noted.
+  Every applied reward is a journaled native effect (kind 12 for tech, 19 for locks, 20 for spawns, credits, planet gifts and
+  planet reveal or restriction), so a recording
   reconstructs it without the engine; a step that replays the journal applies nothing itself.
 - **Setup binds the plots' units.** A unit type a plot creates (`SPAWN_HERO`, `UNIQUE_UNIT`) joins the creation inputs of the live
   setup with what it needs (company members, transport, additional creation), so any plot can place it later
@@ -54,7 +60,7 @@ records what the engine runs today and the decisions it makes while rules are op
   without an authored `Slice_Cost_Credits` (some Underworld star bases) has no theft price and stays out of the list (unverified).
 - **Not applied, declined by name.** `DISABLE_BUILDABLE`, `ENABLE_BUILDABLE`, `REMOVE_UNIT`, `DESTROY_OBJECT`, `SET_HEALTH`,
   `CHANGE_OWNER`, `FORCE_RESPAWN`, `STATISTIC_CHANGE`, `NEW_POWER_FOR_ALL`, `REMOVE_POWER_FROM_ALL`, the
-  victory, reveal, camera, dialog and sound rewards and every other type outside the list above: the record is published
+  victory, camera, dialog and sound rewards, the other reveal rewards and every other type outside the list above: the record is published
   with `refused: this reward type has no live owner yet`. A save taken while a tactical child is active keeps rewards queued
   in the engine only in memory (they are not saved); the stock plots queue none then.
 - **State.** The triggered state, the clocks and the flag table are saved in the campaign owner blob and are part of the session

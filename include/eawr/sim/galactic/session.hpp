@@ -1003,6 +1003,9 @@ public:
     // WGA-256: trusted deterministic effects only; external story dispatch is WST-42's seam.
     [[nodiscard]] core::Result<bool> set_planet_access(PlanetId, bool restricted,
         std::optional<bool> local_revealed);
+    // WGUI-130/WST-42 REVEAL_PLANET: sets or clears the solo reference human's discovery of the planet (a reveal refreshes
+    // that record) and records the same value as the story reveal override (WGA-127). False when nothing changed.
+    [[nodiscard]] core::Result<bool> reveal_planet(PlanetId, bool revealed);
     [[nodiscard]] core::Result<void> restore_planet_access(std::span<const std::uint8_t>);
 
     // Test seam: changes only private ECS storage order. Authoritative ordering is unchanged.

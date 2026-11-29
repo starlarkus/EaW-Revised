@@ -25,6 +25,7 @@ constexpr std::uint8_t op_credits = 2; // uint32 player, int64 Q24 raw amount
 constexpr std::uint8_t op_switch_control = 3; // uint32 player, uint32 type length, the type name's bytes (#6917)
 constexpr std::uint8_t op_planet_faction = 4; // uint32 new owner player, uint64 planet
 constexpr std::uint8_t op_black_market = 5; // uint32 player, uint32 item id (its 1-based registration ordinal)
+constexpr std::uint8_t op_planet_access = 6; // uint32 player (unused), uint64 planet, uint8 operation (0 reveal, 1 restrict), uint8 flag
 
 template<class T> core::Result<T> failure(std::string message) {
     core::Diagnostic d; d.code = std::string(gc::diagnostic_codes::invalid_setup);
@@ -65,6 +66,17 @@ struct Cursor {
     }
     [[nodiscard]] bool done() const noexcept { return at == bytes.size(); }
 };
+
+// Operation 0 reveals (WGUI-130), 1 restricts (WST-52); the access row's other half is kept.
+core::Result<bool> apply_planet_access(gc::GalacticSession& world, gc::PlanetId planet, unsigned operation, bool flag) {
+    if (operation == 0) return world.reveal_planet(planet, flag);
+    const auto snapshot = world.snapshot();
+    const auto* state = snapshot->planet_access();
+    if (!state) return failure<bool>("the galaxy has no planet access owner");
+    const auto row = std::find_if(state->planets.begin(), state->planets.end(), [&](const auto& r) { return r.planet == planet; });
+    if (row == state->planets.end()) return failure<bool>("the galaxy has no planet access row for that planet");
+    return world.set_planet_access(planet, flag, row->local_revealed);
+}
 
 // The first token of one reward parameter slot (WST-05), or empty.
 std::string_view token(const st::Triggered& record, std::size_t slot) {
@@ -119,6 +131,7 @@ private:
     core::Result<Outcome> planet_faction(gc::GalacticSession&, const st::Triggered&);
     core::Result<Outcome> black_market(gc::GalacticSession&, const st::Triggered&);
     core::Result<Outcome> corruption(gc::GalacticSession&, const st::Triggered&);
+    core::Result<Outcome> planet_access(gc::GalacticSession&, const st::Triggered&);
     core::Result<std::optional<gc::PlanetId>> destination(const gc::GalacticSnapshot&, gc::PlayerId,
         std::optional<gc::PlanetId> named, std::string& reason) const;
     core::Result<bool> spawn_one(gc::GalacticSession&, gc::PlayerId, gc::PlanetId, gc::TypeId, const sim::PartitionExecutor&);
@@ -137,6 +150,7 @@ core::Result<Outcome> Rewards::apply(gc::GalacticSession& world, const st::Trigg
     if (kind == "RESTRICT_CORRUPTION" || kind == "REMOVE_CORRUPTION" || kind == "ENABLE_GALACTIC_CORRUPTION_HOLOGRAM")
         return corruption(world, record);
     if (kind == "PLANET_FACTION") return planet_faction(world, record);
+    if (kind == "REVEAL_PLANET" || kind == "SET_PLANET_RESTRICTED") return planet_access(world, record);
     if (kind == "GIVE_BLACK_MARKET") return black_market(world, record);
     return declined("this reward type has no live owner yet");
 }
@@ -339,6 +353,27 @@ core::Result<Outcome> Rewards::corruption(gc::GalacticSession& world, const st::
     return changed.value() ? applied() : declined("corruption reward has no admissible planet state");
 }
 
+// WST-42, WGUI-130: REVEAL_PLANET (1 planet, 2 flag; both required) sets or clears the local player's discovery of the planet.
+// SET_PLANET_RESTRICTED (1 planet, 2 on/off; both required) sets its access restriction (WST-52), which stays until the
+// reward runs again; its third parameter (restrict all abilities) is not applied yet and is noted.
+core::Result<Outcome> Rewards::planet_access(gc::GalacticSession& world, const st::Triggered& record) {
+    if (token(record, 0).empty() || token(record, 1).empty()) return declined("needs a planet and a flag (WST-42)");
+    const auto at = planets.find(upper(token(record, 0)));
+    if (at == planets.end()) return declined("planet " + std::string(token(record, 0)) + " is not in the galaxy");
+    const auto flag = integer(token(record, 1));
+    if (!flag) return declined("flag " + std::string(token(record, 1)) + " is not a whole number");
+    const bool reveal = record.reward_type == "REVEAL_PLANET";
+    if (auto changed = apply_planet_access(world, at->second, reveal ? 0 : 1, *flag != 0); !changed) return core::Result<Outcome>::failure(changed.error());
+    std::vector<std::uint8_t> bytes{op_planet_access};
+    put(bytes, record.owner, 4); put(bytes, at->second, 8); put(bytes, reveal ? 0U : 1U, 1); put(bytes, *flag != 0 ? 1U : 0U, 1);
+    if (auto recorded = world.append_native_effect(gc::NativeEffectKind::story_reward, std::move(bytes)); !recorded)
+        return core::Result<Outcome>::failure(recorded.error());
+    const auto abilities = token(record, 2).empty() ? std::optional<std::int64_t>{0} : integer(token(record, 2));
+    if (!reveal && abilities.value_or(1) != 0)
+        return core::Result<Outcome>::success(Outcome{true, "the restriction applied; restricting all abilities (parameter 3) is not applied yet"});
+    return applied();
+}
+
 // WST-42: PLANET_FACTION (1 planet, 2 faction; both required) gives the named planet to the named faction's player
 // after clearing its structures, starbase, previous owner's forces and political modifiers. Any planet and faction
 // the galaxy knows are valid: no name is special. An empty planet parameter is refused rather than guessed (its
@@ -400,6 +435,13 @@ core::Result<void> Rewards::replay(gc::GalacticSession& world, const gc::NativeE
     if (op == op_planet_faction) {
         if (!in.read(a, 8) || !in.done()) return failure<void>("invalid story planet faction journal");
         auto changed = world.set_planet_faction(a, static_cast<gc::PlayerId>(player));
+        return changed ? core::Result<void>::success() : core::Result<void>::failure(changed.error());
+    }
+    if (op == op_planet_access) {
+        std::uint64_t operation{}, flag{};
+        if (!in.read(a, 8) || !in.read(operation, 1) || operation > 1 || !in.read(flag, 1) || flag > 1 || !in.done())
+            return failure<void>("invalid story planet access journal");
+        auto changed = apply_planet_access(world, a, static_cast<unsigned>(operation), flag != 0);
         return changed ? core::Result<void>::success() : core::Result<void>::failure(changed.error());
     }
     if (op == op_black_market) {
