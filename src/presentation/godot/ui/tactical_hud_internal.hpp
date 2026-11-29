@@ -493,6 +493,7 @@ struct TacticalHud::State final {
     model::PlanetName planet;
     std::shared_ptr<FontProvider> fonts;
     std::array<Ref<Font>, 2> world_group_fonts;
+    std::optional<TacticalHud::StoryTextLook> story_text_look;
     model::ResolvedFont planet_face;
     std::optional<assets::MegaTextureAtlas> atlas;
     std::unique_ptr<UiTextures> textures;

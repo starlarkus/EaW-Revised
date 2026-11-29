@@ -1047,7 +1047,20 @@ std::optional<int> MapMode::process(const double delta) {
     }
     if (state.battle_story_text && state.perf_host && state.hud) {
         auto* hud = state.hud.get();
-        state.battle_story_text->service(*state.perf_host, [hud](const std::string& id) { return hud->localized_text(id, id); }, delta);
+        if (!state.story_text_colours) {
+            state.story_text_colours.emplace();
+            if (state.filesystem)
+                if (const auto constants = data::load_document(*state.filesystem, "data/xml/gameconstants.xml"))
+                    state.story_text_colours = viewer::galactic::StoryTextColours::load(constants.value().root);
+        }
+        BattleStoryText::Frame frame;
+        frame.look = hud->story_text_look() ? &*hud->story_text_look() : nullptr;
+        const auto size = state.perf_host->get_viewport()->get_visible_rect().size;
+        frame.space = hud->hud() ? hud->hud()->space()
+            : presentation::ui::reference_space({static_cast<std::uint32_t>(size.x), static_cast<std::uint32_t>(size.y)});
+        frame.cinematic = hud->letterbox_wanted();
+        frame.colours = &*state.story_text_colours;
+        state.battle_story_text->service(*state.perf_host, [hud](const std::string& id) { return hud->localized_text(id, id); }, delta, frame);
     }
     if (state.space) state.space->camera_user_lock(state.story_controls_locked);
     if (state.map_camera) state.map_camera->set_user_locked(state.story_controls_locked);

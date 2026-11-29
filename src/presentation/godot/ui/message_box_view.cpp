@@ -94,9 +94,27 @@ bool EawrMessageBox::open(Node& parent, const MessageBoxContext& context, const 
     modal_->set_size(context.viewport_size);
     modal_->set_theme(context.theme);
     add_child(modal_);
-    modal_->add_child(built_.frame);
+    const auto& space = context.theme_model->space.viewport;
+    reference_ = space.width > 0 && space.height > 0
+        ? Vector2(static_cast<float>(space.width), static_cast<float>(space.height)) : context.viewport_size;
+    canvas_ = memnew(Control);
+    canvas_->set_name("canvas");
+    canvas_->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+    canvas_->set_size(reference_);
+    modal_->add_child(canvas_);
+    canvas_->add_child(built_.frame);
     parent.add_child(this);
+    if (Viewport* viewport = get_viewport()) viewport->connect("size_changed", callable_mp(this, &EawrMessageBox::refit));
+    refit();
     return true;
+}
+
+void EawrMessageBox::refit() {
+    Viewport* viewport = get_viewport();
+    if (viewport == nullptr || modal_ == nullptr || canvas_ == nullptr || reference_.x <= 0.0F || reference_.y <= 0.0F) return;
+    const Vector2 size = viewport->get_visible_rect().size;
+    modal_->set_size(size);
+    static_cast<void>(fit_letterbox_canvas(*canvas_, size, reference_));
 }
 
 Control* EawrMessageBox::button(const std::string& control) const {

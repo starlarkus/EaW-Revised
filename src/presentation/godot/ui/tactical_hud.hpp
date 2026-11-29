@@ -218,6 +218,19 @@ public:
     void set_hero_tray(std::vector<EawrHeroTray::Icon> friendly, std::vector<EawrHeroTray::Icon> hostile);
     // WSU-33, WSU-55: world group text shares the command bar's cached font provider.
     [[nodiscard]] godot::Ref<godot::Font> world_group_font(bool squadron) const;
+    // WGP-207: how a story's screen text rows look, from the command bar's tutorial text components (the text component's
+    // font, outline and height, the backing component's width, blank texture and colour). Empty before build() or when
+    // the data lacks either component.
+    struct StoryTextLook final {
+        godot::Ref<godot::Font> font;
+        presentation::ui::ResolvedFont face;
+        bool outline{};
+        double line_height{};
+        double back_width{};
+        godot::Ref<godot::Texture2D> back; // null: no blank texture; a plain dark panel stands in
+        godot::Color back_colour{1, 1, 1, 1};
+    };
+    [[nodiscard]] const std::optional<StoryTextLook>& story_text_look() const noexcept;
     // #530: the build queue, the credits and the reinforcement pane; null before build() or when
     // the shell has none of them.
     [[nodiscard]] EawrProductionPanel* production() const noexcept;
@@ -292,6 +305,8 @@ public:
     void advance_movie_bands(double delta);
     // legacy #6634 (HCB-75): Letter_Box_In (on) / Letter_Box_Out (off) of a tactical script over `seconds` (0 = at once).
     void set_script_letterbox(bool on, double seconds);
+    // Whether the letterbox bands are asked for (the battle camera's movie mode or a script): a cinematic holds the screen.
+    [[nodiscard]] bool letterbox_wanted() const noexcept;
     // TSC-11: a tactical script's Fade_Screen_Out / Fade_Screen_In (over `seconds`), Fade_On / Fade_Off (at once). `op` is "out", "in",
     // "on" or "off"; anything else is ignored. advance_script_fade is the per-frame step in render time.
     void set_script_fade(std::string_view op, double seconds);

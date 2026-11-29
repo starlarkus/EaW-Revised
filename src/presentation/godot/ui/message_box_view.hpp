@@ -62,9 +62,15 @@ protected:
     static void _bind_methods();
 
 private:
+    // The box is laid out on the theme's reference canvas, which is fitted to the window whenever the window changes size,
+    // as the screen that raised it is.
+    void refit();
+
     presentation::ui::MessageBoxPlan plan_;
     BuiltDialog built_;
     EawrUiModalLayer* modal_{};
+    godot::Control* canvas_{};
+    godot::Vector2 reference_;
     std::string failure_;
     bool chosen_{};
 };

@@ -320,6 +320,7 @@ void TacticalHud::set_movie_mode(const bool on, const bool immediate) {
 // legacy #6634 (HCB-75): a tactical script's Letter_Box_In / Letter_Box_Out. The same bands and the same hidden game GUI as the
 // battle camera (HCB-11c): they stay up while either the camera or the script asks for them. Without a readable authored height
 // there are no bands (one diagnostic was kept when the HUD was built) and the GUI stays shown.
+bool TacticalHud::letterbox_wanted() const noexcept { return state_->bands.wanted(); }
 void TacticalHud::set_script_letterbox(const bool on, const double seconds) {
     auto& state = *state_;
     if (!state.movie_height) return;
@@ -604,6 +605,7 @@ void TacticalHud::set_hero_tray(std::vector<EawrHeroTray::Icon> friendly, std::v
     if (state_->heroes != nullptr) state_->heroes->show(std::move(friendly), std::move(hostile));
 }
 Ref<Font> TacticalHud::world_group_font(const bool squadron) const { return state_->world_group_fonts[squadron ? 0 : 1]; }
+const std::optional<TacticalHud::StoryTextLook>& TacticalHud::story_text_look() const noexcept { return state_->story_text_look; }
 
 EawrProductionPanel* TacticalHud::production() const noexcept { return state_->production; }
 

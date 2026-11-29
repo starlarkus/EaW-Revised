@@ -69,6 +69,29 @@ public:
     [[nodiscard]] bool objectives_visible() const noexcept { return visible_; }
     [[nodiscard]] const std::vector<Line>& lines() const noexcept { return lines_; }
 
+    [[nodiscard]] static std::optional<double> number(std::string_view text) {
+        while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
+        if (text.empty()) return std::nullopt;
+        if (text.front() == '+') text.remove_prefix(1);
+        double value{};
+        const auto [stop, error] = eawr::core::from_chars(text.data(), text.data() + text.size(), value);
+        if (error != std::errc{} || stop != text.data() + text.size()) return std::nullopt;
+        return value;
+    }
+    // Three space-separated numbers (an authored colour), or nothing.
+    [[nodiscard]] static std::optional<std::array<float, 3>> colour(std::string_view text) {
+        std::array<float, 3> out{};
+        for (auto& channel : out) {
+            while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
+            const auto end = text.find_first_of(" \t");
+            const auto value = number(text.substr(0, end));
+            if (!value) return std::nullopt;
+            channel = static_cast<float>(*value);
+            text = end == std::string_view::npos ? std::string_view{} : text.substr(end);
+        }
+        return out;
+    }
+
 private:
     void objective(const sim::galactic::story::ObjectiveChanged& changed) {
         namespace st = sim::galactic::story;
@@ -123,27 +146,6 @@ private:
         lines_.push_back(std::move(line));
     }
 
-    [[nodiscard]] static std::optional<double> number(std::string_view text) {
-        while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
-        if (text.empty()) return std::nullopt;
-        if (text.front() == '+') text.remove_prefix(1);
-        double value{};
-        const auto [stop, error] = eawr::core::from_chars(text.data(), text.data() + text.size(), value);
-        if (error != std::errc{} || stop != text.data() + text.size()) return std::nullopt;
-        return value;
-    }
-    [[nodiscard]] static std::optional<std::array<float, 3>> colour(std::string_view text) {
-        std::array<float, 3> out{};
-        for (auto& channel : out) {
-            while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
-            const auto end = text.find_first_of(" \t");
-            const auto value = number(text.substr(0, end));
-            if (!value) return std::nullopt;
-            channel = static_cast<float>(*value);
-            text = end == std::string_view::npos ? std::string_view{} : text.substr(end);
-        }
-        return out;
-    }
     [[nodiscard]] static Style style(std::string_view word) {
         std::string lower(word);
         std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });

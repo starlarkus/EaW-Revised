@@ -1,4 +1,5 @@
 #include "galactic/story_hud_state.hpp"
+#include "galactic/story_text_layout.hpp"
 #include "galactic/story_text_state.hpp"
 #include "galactic/text_reveal.hpp"
 #include "eawr/platform/live_story_feed.hpp"
@@ -268,6 +269,35 @@ int case_galactic_story_hud_state_tests() {
         view.apply(st::ConsumerRequest{st::Consumer::camera, "LETTER_BOX_IN", {"0"}});
         view.set_tour(false);
         assert(view.letterbox_on()); // a story script's request outlives the tour
+    }
+    {
+        // WGP-207: rows down from the top-left corner over one backing panel; at 1024x768 one reference unit is one pixel.
+        using eawr::viewer::galactic::story_text_placement;
+        const eawr::viewer::galactic::StoryTextMetrics metrics{11.0, 512.0};
+        const auto none = story_text_placement(metrics, 1.0, 1024.0, false, 0);
+        assert(none.back_height == 0.0 && none.wrap == 503.0 && none.left == 5.0 && none.first_centre == 10.5);
+        const auto two = story_text_placement(metrics, 1.0, 1024.0, false, 2);
+        assert(two.step == 11.0 && two.back_left == 3.0 && two.back_width == 517.0 && two.back_height == 26.0 && two.back_top == 2.5);
+        // A cinematic spans the screen; a larger window scales every reference distance.
+        const auto wide = story_text_placement(metrics, 1080.0 / 768.0, 1920.0, true, 1);
+        assert(wide.back_width == 1920.0 && wide.wrap > 1900.0 && wide.step > 15.4 && wide.step < 15.5 && wide.left == 7.0);
+        assert(story_text_placement(metrics, 0.0, 1024.0, false, 3).back_height == 0.0); // no screen: nothing
+    }
+    {
+        // WGP-208: the style word picks the game constants' colour, an authored colour replaces it, nothing gives none.
+        using eawr::viewer::galactic::StoryTextColours;
+        StoryTextColours colours;
+        colours.speech = StoryTextColours::Rgb{255, 255, 255};
+        colours.task = StoryTextColours::Rgb{109, 247, 255};
+        StoryTextState::Line line;
+        assert(colours.of(line) == colours.speech);
+        line.style = StoryTextState::Style::task;
+        assert(colours.of(line) == colours.task);
+        line.style = StoryTextState::Style::hint;
+        assert(!colours.of(line)); // the constants have no hint colour here
+        line.colour = std::array<float, 3>{10.0F, 20.0F, 300.0F};
+        assert((colours.of(line) == StoryTextColours::Rgb{10, 20, 44})); // each channel keeps its low byte
+        assert(StoryTextState::colour("1 2") == std::nullopt);
     }
     return 0;
 }

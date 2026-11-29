@@ -512,6 +512,28 @@ void build_minimap(HudState& state, const vfs::Vfs& filesystem, const data::ui::
     }
 }
 
+// WGP-207: the story screen text rows draw in the tutorial text component's font over the backing component's texture.
+template <typename HudState>
+void build_story_text_look(HudState& state, const data::ui::CommandBarCatalog& catalog) {
+    const auto* text = catalog.find("tutorial_text");
+    const auto* backing = catalog.find("tutorial_text_back");
+    const auto line = text ? text->vec2(data::ui::Field::size) : std::nullopt;
+    const auto panel = backing ? backing->vec2(data::ui::Field::size) : std::nullopt;
+    if (!line || !panel || !state.fonts) return;
+    TacticalHud::StoryTextLook look;
+    look.face = state.fonts->resolve({std::string(text->text(data::ui::Field::font_name)),
+        text->integer(data::ui::Field::font_point_size).value_or(0)}, state.options.language);
+    look.font = state.fonts->font(look.face);
+    look.outline = text->flag(data::ui::Field::text_outline);
+    look.line_height = line->y;
+    look.back_width = panel->x;
+    if (const auto name = backing->text(data::ui::Field::blank_texture_name); !name.empty())
+        look.back = state.command_texture(std::string(name), "story text backing", true);
+    const auto tint = backing->color(data::ui::Field::color).value_or(data::ui::Rgba8{255, 255, 255, 255});
+    look.back_colour = Color(tint.r / 255.0F, tint.g / 255.0F, tint.b / 255.0F, tint.a / 255.0F);
+    state.story_text_look = std::move(look);
+}
+
 template <typename HudState>
 void build_battle_overlay(HudState& state, const vfs::Vfs& filesystem, const data::ui::CommandBarCatalog& catalog, EawrTacticalHud* hud, CanvasLayer* layer, const std::optional<data::ui::TextDatabase>& text_database) {
     // #453, #459: the battle overlay above the HUD. Texts from the text DB, looks from
@@ -919,6 +941,7 @@ bool TacticalHud::build(const vfs::Vfs& filesystem, const data::Catalog* objects
     build_production_panel(state, filesystem, catalog, hud, text_database);
     build_minimap(state, filesystem, catalog, hud);
     build_battle_overlay(state, filesystem, catalog, hud, layer, text_database);
+    build_story_text_look(state, catalog);
     build_deathstar_readout(state, layer, button_texture);
     if (state.options.probe) state.hud->set_probe([&state] { state.run_probe(); });
     return true;

@@ -117,6 +117,7 @@ struct MapMode::State final {
     std::unique_ptr<BattleInput> battle;
     bool story_controls_locked{};
     std::unique_ptr<BattleStoryText> battle_story_text; // a story battle's objectives and screen text (WST-47/48)
+    std::optional<viewer::galactic::StoryTextColours> story_text_colours; // WGP-208, read once from the game constants
     // #80: the live battle's shots, hits and explosions; released with the population, declared
     // after the session it reads.
     std::unique_ptr<BattleEffects> battle_effects;
