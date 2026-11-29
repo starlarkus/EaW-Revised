@@ -74,7 +74,9 @@ inline constexpr std::uint8_t opcode_script_selectable = 48; // Lua Set_Selectab
 inline constexpr std::uint8_t opcode_script_suspend_locomotor = 49; // flag and zero reserved word
 inline constexpr std::uint8_t opcode_script_prevent_ai = 50; // Lua Prevent_AI_Usage: flag and zero reserved word
 inline constexpr std::uint8_t opcode_script_story = 51; // WST-45: action | flag << 8, then the player
-inline constexpr std::uint8_t max_command_opcode = opcode_script_story;
+inline constexpr std::uint8_t opcode_script_recharge = 52; // TL-23: ability | authored << 8, then the frames
+inline constexpr std::uint8_t opcode_script_stance = 53; // TL-24: the player, then the other player | ally << 31
+inline constexpr std::uint8_t max_command_opcode = opcode_script_stance;
 
 [[nodiscard]] core::Diagnostic diagnostic(
     std::string_view code,

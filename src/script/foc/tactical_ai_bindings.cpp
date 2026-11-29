@@ -3,6 +3,8 @@
 
 #include "eawr/script/authoritative/letter_box.hpp"
 #include "eawr/script/foc/tactical_ai.hpp"
+#include "eawr/script/numeric/q24_boundary.hpp"
+#include "eawr/sim/tactical/abilities.hpp"
 
 #include "tactical_ai_internal.hpp"
 
@@ -896,7 +898,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         if (arguments.size() < 2) return fail("Cinematic_Hyperspace_In: invalid number of parameters.  Expected interger value for delay frames");
         if (!std::holds_alternative<LuaNumber>(arguments[1].data)) return fail("Cinematic_Hyperspace_In: invalid type for parameter 1.  Expected number.");
         const AiType* type = host->type(unit->type);
-        if (type == nullptr || !type->locomotor)
+        if (type == nullptr || !(type->moves || type->locomotor))
             return fail("Cinematic_Hyperspace_In: object " + (type != nullptr ? type->name : std::string("object")) + " can't move, so it certainly can't hyperspace.");
         context.issue_command(std::string(verb_hyperspace_in), {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
         return none();
@@ -930,6 +932,69 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         const ViewUnit* unit = live_object(*host, arguments[0]);
         context.issue_command(std::string(verb_despawn),
             {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0]});
+        return none();
+    });
+    // TL-21: Stop() stops the object as the player's stop order does (its arguments are not read); the next tick's order.
+    object("Stop", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+        const ViewUnit* unit = live_object(*host, arguments[0]);
+        if (unit == nullptr) return none();
+        context.issue_command(std::string(verb_stop), {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0]});
+        return none();
+    });
+    // TL-22: Hyperspace_Away([keep_link]) works in space only and takes at most one Boolean (a script error otherwise); an
+    // object that cannot move is a script error. Ours: the object leaves the battle at once as Despawn does (the original's
+    // 90-frame flight out is not simulated), and its galactic copy is removed whatever the flag says.
+    object("Hyperspace_Away", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+        const ViewUnit* unit = live_object(*host, arguments[0]);
+        if (unit == nullptr) return none();
+        if (host->setup.domain != tactical::BattleDomain::space) return fail("Hyperspace_Away -- this function may only be used in space mode.");
+        const std::size_t count = arguments.size() - 1;
+        if (count > 1) return fail("Hyperspace_Away -- invalid number of parameters.  Expected 0 or 1, got " + std::to_string(count) + ".");
+        if (count == 1 && !std::holds_alternative<bool>(arguments[1].data))
+            return fail("Hyperspace_Away -- invalid type for parameter 1.  Expected boolean.");
+        const AiType* type = host->type(unit->type);
+        if (type == nullptr || !(type->moves || type->locomotor)) return fail("Hyperspace_Away -- object can't move, so it certainly can't hyperspace.");
+        context.issue_command(std::string(verb_despawn), {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0]});
+        return none();
+    });
+    // TL-23: Force_Ability_Recharge(name[, seconds]) needs an object with abilities and a known ability name (script errors
+    // otherwise); the seconds, when given, must be a number of at least zero. The next tick's recharge order.
+    object("Force_Ability_Recharge", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+        const ViewUnit* unit = live_object(*host, arguments[0]);
+        if (unit == nullptr) return none();
+        const std::size_t count = arguments.size() - 1;
+        if (count < 1 || count > 2)
+            return fail("Force_Ability_Recharge -- invalid number of parameters.  Expected 1 or 2, got " + std::to_string(count) + ".");
+        const AiType* type = host->type(unit->type);
+        if (type == nullptr || type->abilities.empty())
+            return fail("Force_Ability_Recharge -- " + (type != nullptr ? type->name : std::string("object")) + " has no ability timer; cannot force it to recharging state.");
+        const auto* name = as_text(arguments[1]);
+        if (name == nullptr) return fail("Force_Ability_Recharge -- invalid type for parameter 1.  Expected string.");
+        const auto kind = tactical::ability_kind(upper(*name));
+        if (kind == tactical::AbilityKind::none) return fail("Force_Ability_Recharge -- unknown ability " + *name + ".");
+        std::int64_t frames = -1;
+        if (count == 2) {
+            const auto* seconds = std::get_if<LuaNumber>(&arguments[2].data);
+            if (seconds == nullptr) return fail("Force_Ability_Recharge -- invalid type for parameter 2.  Expected number.");
+            const auto fixed = numeric::to_fixed(*seconds);
+            if (!fixed || fixed.value().raw() < 0)
+                return fail("Force_Ability_Recharge -- invalid value for parameter 2.  Expected non-negative number");
+            const auto raw = fixed.value().raw();
+            constexpr std::int64_t scale = std::int64_t{1} << 24;
+            frames = (raw / scale) * 30 + ((raw % scale) * 30) / scale; // trunc(seconds x 30)
+            frames = std::min<std::int64_t>(frames, std::numeric_limits<std::uint32_t>::max());
+        }
+        auto issuer = static_cast<tactical::PlayerId>(unit->owner);
+        if (host->world != nullptr) {
+            const auto players = host->world->players();
+            if (std::none_of(players.begin(), players.end(), [&](const tactical::Player& entry) { return entry.player_id == issuer && entry.commandable(); })) {
+                const auto commandable = std::find_if(players.begin(), players.end(), [](const tactical::Player& entry) { return entry.commandable(); });
+                if (commandable == players.end()) return fail("Force_Ability_Recharge: tactical game has no command issuer");
+                issuer = commandable->player_id;
+            }
+        }
+        context.issue_command(std::string(verb_force_recharge), {number(LuaNumber(static_cast<std::int64_t>(issuer))), arguments[0],
+            number(LuaNumber(static_cast<std::int64_t>(kind))), number(LuaNumber(frames))});
         return none();
     });
     // WSU-21: stock object scripts call Is_Selectable() with no arguments to ask whether the
@@ -1064,13 +1129,14 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         return none();
     };
     object("Move_To", move_like);
+    // MV-50: an object without a locomotor answers nothing, before the argument checks (debug build).
     object("Suspend_Locomotor", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
         const ViewUnit* unit = live_object(*host, arguments[0]);
         if (unit == nullptr) return none();
+        const AiType* type = host->type(unit->type);
+        if (type == nullptr || !(type->moves || type->locomotor)) return none();
         if (arguments.size() != 2 || !std::holds_alternative<bool>(arguments[1].data))
             return fail("Suspend_Locomotor expects one boolean");
-        const AiType* type = host->type(unit->type);
-        if (type == nullptr || !type->locomotor) return fail("Suspend_Locomotor: can't obtain locomotor");
         context.issue_command(std::string(verb_suspend_locomotor),
             {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
         return none();
@@ -1450,6 +1516,26 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         object(name, missing(std::string("GameObject.") + name));
     }
 
+    // TL-24: player.Make_Ally(other) / Make_Enemy(other) take exactly one player (script errors otherwise) and set this player's
+    // stance toward the other; the next tick's stance order, issued by a commandable player.
+    const auto stance = [host](bool ally) {
+        return [host, ally](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+            const std::string name = ally ? "Make_Ally" : "Make_Enemy";
+            if (arguments.size() != 2)
+                return fail("PlayerWrapper::" + name + " -- invalid number of parameters.  Expected 1, got " + std::to_string(arguments.size() - 1) + ".");
+            const Handle* other = as_handle(arguments[1], handle_player);
+            if (other == nullptr) return fail("PlayerWrapper::" + name + " -- invalid type for parameter 1.  Expected player.");
+            if (host->world == nullptr) return fail("PlayerWrapper::" + name + " -- no tactical game");
+            const auto players = host->world->players();
+            const auto commandable = std::find_if(players.begin(), players.end(), [](const tactical::Player& entry) { return entry.commandable(); });
+            if (commandable == players.end()) return fail("PlayerWrapper::" + name + " -- tactical game has no command issuer");
+            context.issue_command(std::string(verb_stance),
+                {number(LuaNumber(static_cast<std::int64_t>(commandable->player_id))), arguments[0], arguments[1], boolean(ally)});
+            return none();
+        };
+    };
+    player("Make_Ally", stance(true));
+    player("Make_Enemy", stance(false));
     player("Get_ID", [](BindingContext&, const ValueList& arguments) {
         return one(number(LuaNumber(static_cast<std::int64_t>(std::get<Handle>(arguments[0].data).id))));
     });

@@ -196,6 +196,16 @@ core::Result<void> parse_commands(
             if (!reader.read_u32(word) || !reader.read_u32(player) || (word & ~0x1FFU) != 0)
                 return fail<Parsed>(diagnostic_codes::invalid_command, "invalid script-story payload" + at, logical_path);
             command.payload = ScriptStoryPayload{static_cast<StoryCommand>(word & 0xFFU), player, (word & 0x100U) != 0};
+        } else if (opcode == detail::opcode_script_recharge) {
+            std::uint32_t word{}, frames{};
+            if (!reader.read_u32(word) || !reader.read_u32(frames) || (word & ~0x1FFU) != 0)
+                return fail<Parsed>(diagnostic_codes::invalid_command, "invalid script-recharge payload" + at, logical_path);
+            command.payload = ScriptRechargePayload{static_cast<AbilityKind>(word & 0xFFU), (word & 0x100U) != 0, frames};
+        } else if (opcode == detail::opcode_script_stance) {
+            std::uint32_t player{}, word{};
+            if (!reader.read_u32(player) || !reader.read_u32(word))
+                return fail<Parsed>(diagnostic_codes::invalid_command, "invalid script-stance payload" + at, logical_path);
+            command.payload = ScriptStancePayload{player, word & 0x7FFFFFFFU, (word & 0x80000000U) != 0};
         } else if (opcode == detail::opcode_gift) {
             GiftPayload gift;
             std::uint32_t gift_reserved{};

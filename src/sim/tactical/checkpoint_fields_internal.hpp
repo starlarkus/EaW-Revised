@@ -457,7 +457,10 @@ template <> struct Fields<TswWorld> {
     template <class A, class T> static void apply(A& a, T& v) { a(v.victory_hold, v.planet_destroyed, v.destroyed_targets, v.deferred); }
 };
 template <> struct Fields<StoryWorld> {
-    template <class A, class T> static void apply(A& a, T& v) { a(v.victory_waits, v.deferred, v.retreat_blocked, v.unkillable); }
+    template <class A, class T> static void apply(A& a, T& v) { a(v.victory_waits, v.deferred, v.retreat_blocked, v.unkillable, v.teams); }
+};
+template <> struct Fields<StoryTeam> {
+    template <class A, class T> static void apply(A& a, T& v) { a(v.player, v.team); }
 };
 template <> struct Fields<SpecialWeaponState> {
     template <class A, class T> static void apply(A& a, T& v) {

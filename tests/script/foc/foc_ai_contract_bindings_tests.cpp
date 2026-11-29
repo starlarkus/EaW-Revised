@@ -2080,7 +2080,7 @@ void script_spawn_contracts() {
         host->players.clear();
         for (const auto& player : host->setup.players) host->players.emplace(player.player, &player);
         const auto add_type = [&](const t::TypeId id, const char* name) {
-            foc::AiType type; type.type_id = id; type.name = name; type.selectable = true; type.locomotor = true;
+            foc::AiType type; type.type_id = id; type.name = name; type.selectable = true; type.locomotor = true; type.moves = true;
             host->setup.content.types.push_back(type);
         };
         add_type(craft_type, "CRAFT"); add_type(wing_type, "WING"); add_type(ship_type, "SHIPX"); add_type(weapon_type, "WEAPONX");
@@ -4345,7 +4345,7 @@ void layering_object_bindings() {
     // A second object that cannot move.
     foc::AiType rock; rock.type_id = 4; rock.name = "ROCK";
     world.host->setup.content.types.push_back(rock);
-    foc::AiType base; base.type_id = 5; base.name = "BASE"; base.locomotor = true;
+    foc::AiType base; base.type_id = 5; base.name = "BASE"; base.locomotor = true; base.moves = true;
     world.host->setup.content.types.push_back(base);
     world.host->types.clear(); world.host->types_by_name.clear();
     for (const auto& type : world.host->setup.content.types) {

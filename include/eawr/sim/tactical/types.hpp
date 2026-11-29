@@ -165,6 +165,8 @@ enum class OrderKind : std::uint8_t {
     script_cancel_hyperspace = 42, // Lua Cancel_Hyperspace(): replay opcode 46, no unit order.
     script_suspend_locomotor = 43, // Lua Suspend_Locomotor(flag): replay opcode 49, no unit order.
     script_story = 44, // WST-45/WGS-130: a story battle's victory and retreat rewards, replay opcode 51, no unit order.
+    script_recharge = 45, // TL-23 Lua Force_Ability_Recharge: replay opcode 52, no unit order.
+    script_stance = 46, // TL-24 Lua Make_Ally / Make_Enemy: replay opcode 53, no unit order.
 };
 
 // The order a unit last accepted: a move or face keeps its point in `destination`, an attack its
@@ -658,11 +660,25 @@ struct ScriptStoryPayload {
     bool flag{};
     friend constexpr bool operator==(const ScriptStoryPayload&, const ScriptStoryPayload&) noexcept = default;
 };
+// TL-23 (Lua Force_Ability_Recharge): on each listed unit the ability's recharge starts now, with its authored length
+// (`authored`, nothing when that is zero) or lasting `frames`.
+struct ScriptRechargePayload {
+    AbilityKind ability{AbilityKind::none};
+    bool authored{};
+    std::uint32_t frames{};
+    friend constexpr bool operator==(const ScriptRechargePayload&, const ScriptRechargePayload&) noexcept = default;
+};
+// TL-24 (Lua Make_Ally / Make_Enemy): `player`'s stance toward `other`, kept by a story battle as a team change (StoryWorld).
+struct ScriptStancePayload {
+    PlayerId player{}, other{};
+    bool ally{};
+    friend constexpr bool operator==(const ScriptStancePayload&, const ScriptStancePayload&) noexcept = default;
+};
 
 using CommandPayload = std::variant<StopPayload, MovePayload, AttackPayload, DamagePayload, FacePayload,
     AttackMovePayload, GuardPayload, AbilityPayload, BuyPayload, CancelPayload, ReinforcePayload, PadBuildPayload,
     CreditGrantPayload, QuitPayload, PadSellPayload, AreaAbilityPayload, ManualTargetPayload, RevealAllPayload,
-    RepairHardpointPayload, AiReservationDebitPayload, SpecialFirePayload, CampaignCreditReleasePayload, RetreatPayload, RetreatCinematicPayload, BeaconPayload, GiftPayload, BattleControlPayload, ScriptInvulnerablePayload, LandGarrisonPayload, LandUnloadPayload, TacticalSuperweaponPayload, ScriptCreateObjectPayload, ScriptTeleportPayload, ScriptHoldFirePayload, ScriptPreventAiPayload, ScriptChangeOwnerPayload, ScriptDespawnPayload, ScriptTeleportPositionPayload, ScriptHidePayload, ScriptHyperspaceInPayload, ScriptSelectablePayload, ScriptCancelHyperspacePayload, ScriptSuspendLocomotorPayload, ScriptStoryPayload>;
+    RepairHardpointPayload, AiReservationDebitPayload, SpecialFirePayload, CampaignCreditReleasePayload, RetreatPayload, RetreatCinematicPayload, BeaconPayload, GiftPayload, BattleControlPayload, ScriptInvulnerablePayload, LandGarrisonPayload, LandUnloadPayload, TacticalSuperweaponPayload, ScriptCreateObjectPayload, ScriptTeleportPayload, ScriptHoldFirePayload, ScriptPreventAiPayload, ScriptChangeOwnerPayload, ScriptDespawnPayload, ScriptTeleportPositionPayload, ScriptHidePayload, ScriptHyperspaceInPayload, ScriptSelectablePayload, ScriptCancelHyperspacePayload, ScriptSuspendLocomotorPayload, ScriptStoryPayload, ScriptRechargePayload, ScriptStancePayload>;
 
 // Whether a command acts on the issuer's economy (#530) rather than on units.
 [[nodiscard]] constexpr bool economy_command(const CommandPayload& payload) noexcept {
@@ -704,6 +720,8 @@ struct PlayerCommand {
     if (std::holds_alternative<ScriptSelectablePayload>(payload)) return OrderKind::script_selectable;
     if (std::holds_alternative<ScriptCancelHyperspacePayload>(payload)) return OrderKind::script_cancel_hyperspace;
     if (std::holds_alternative<ScriptStoryPayload>(payload)) return OrderKind::script_story;
+    if (std::holds_alternative<ScriptRechargePayload>(payload)) return OrderKind::script_recharge;
+    if (std::holds_alternative<ScriptStancePayload>(payload)) return OrderKind::script_stance;
     if (std::holds_alternative<TacticalSuperweaponPayload>(payload)) return OrderKind::tactical_superweapon;
     if (std::holds_alternative<LandGarrisonPayload>(payload)) return OrderKind::land_garrison;
     if (std::holds_alternative<LandUnloadPayload>(payload)) return OrderKind::land_unload;

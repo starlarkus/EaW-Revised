@@ -101,6 +101,8 @@ void TacticalSession::Impl::append_canonical_story_state(std::vector<std::uint8_
         for (const auto player : story_world.retreat_blocked) sim::detail::append_u32(bytes, player);
         sim::detail::append_u64(bytes, story_world.unkillable.size());
         for (const auto id : story_world.unkillable) sim::detail::append_u64(bytes, id);
+        sim::detail::append_u64(bytes, story_world.teams.size());
+        for (const auto& row : story_world.teams) { sim::detail::append_u32(bytes, row.player); sim::detail::append_u32(bytes, row.team); }
 }
 
 void TacticalSession::Impl::append_canonical_abilities_state(std::vector<std::uint8_t>& bytes, const std::span<const LiveUnit> units, const CanonicalCounts* counts, const std::span<const std::vector<std::uint8_t>> encoded) const {

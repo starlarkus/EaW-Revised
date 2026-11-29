@@ -31,6 +31,7 @@ void test_script_layering();
 void test_script_creation_reference();
 void test_script_change_owner();
 void test_script_change_owner_edges();
+void test_script_recharge();
 void test_script_hold_fire_beam();
 void test_script_teleport();
 void test_concentrate_damage();

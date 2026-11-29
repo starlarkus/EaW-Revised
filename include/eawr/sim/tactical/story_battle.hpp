@@ -20,12 +20,19 @@ struct StoryBattleSetup {
 inline constexpr std::uint32_t story_victory_frames = 210;
 inline constexpr std::uint32_t story_quiet_victory_frames = 30;
 
+// TL-24: a player whose team a script stance change moved (Make_Ally / Make_Enemy), with the team it now plays on.
+struct StoryTeam {
+    PlayerId player{};
+    TeamId team{};
+    friend constexpr bool operator==(const StoryTeam&, const StoryTeam&) noexcept = default;
+};
 struct StoryWorld {
     // WGS-18/32: while above zero the battle's victory tests are recorded in `deferred` instead of deciding anything.
     std::uint32_t victory_waits{};
     std::vector<TswDeferredVictory> deferred; // in the order recorded, one unit test per owner
     std::vector<PlayerId> retreat_blocked;    // ascending
     std::vector<EntityId> unkillable;         // Set_Cannot_Be_Killed, ascending
+    std::vector<StoryTeam> teams;             // TL-24: players off their battle-start team, ascending player
     friend bool operator==(const StoryWorld&, const StoryWorld&) = default;
 };
 

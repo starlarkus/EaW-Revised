@@ -272,7 +272,7 @@ core::Result<Outcome> Rewards::remove_unit(gc::GalacticSession& world, const st:
         if (!actor.dead && !actor.delete_pending && actor.original_type == *removed) matches.push_back(actor.id);
     std::sort(matches.begin(), matches.end());
     if (matches.empty()) return declined("no live object of that type; cancelling its scheduled respawn is not wired yet (WST-40)");
-    if (!every) matches.resize(1);
+    if (!every) matches = {matches.front()};
     const auto live = [&](const gc::GalacticSnapshot& snapshot, sim::EntityId id) -> const gc::CensusObject* {
         for (const auto& actor : snapshot.actor_records()) if (actor.id == id && !actor.dead && !actor.delete_pending) return &actor;
         return nullptr;

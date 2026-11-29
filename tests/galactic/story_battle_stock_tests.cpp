@@ -615,6 +615,83 @@ void story_walk(bool tiny) {
         || !walk.event("UNDERWORLD_WINS_THE_GAME", 600)) return report();
     report();
 }
+
+// A stock space mission played for two minutes with its own plot and script: Tyber Zann's company starts at the mission's
+// planet (the overlay) and goes up into orbit, and the campaign's main plot is replaced by the mission's LINK_TACTICAL with
+// the parameters the installed plot gives its start event.
+struct MissionCase { std::string_view label, start_event, planet, team; };
+void stock_mission(const MissionCase& mission) {
+    const Overlay folder{std::filesystem::current_path() / ("stock-mission-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
+    std::filesystem::create_directories(folder.directory / "xml");
+    {
+        const auto plain = std::make_shared<const eawr::vfs::Vfs>(must(eawr::vfs::Vfs::mount(base_mounts())));
+        auto campaigns = read_text(*plain, "data/xml/campaigns_underworld_story.xml");
+        const std::string ryloth = "Underworld, Ryloth, Tyber_Zann_Team_No_Peacebringer";
+        const auto at = campaigns.find(ryloth);
+        if (at == std::string::npos) throw std::runtime_error("Tyber's starting force is not where the test expects it");
+        campaigns.replace(at, ryloth.size(), "Underworld, " + std::string(mission.planet) + ", " + std::string(mission.team));
+        write_text(folder.directory / "xml" / "campaigns_underworld_story.xml", campaigns);
+        const auto stock = read_text(*plain, "data/xml/story_campaign_underworld.xml");
+        const auto begin = stock.find("<Event Name=\"" + std::string(mission.start_event) + "\">");
+        const auto end = begin == std::string::npos ? begin : stock.find("</Event>", begin);
+        if (end == std::string::npos) throw std::runtime_error(std::string(mission.label) + ": the start event is not in the installed plot");
+        const auto body = stock.substr(begin, end - begin);
+        std::vector<std::string> params;
+        for (int slot = 1; slot <= 14; ++slot) {
+            const auto open = "<Reward_Param" + std::to_string(slot) + ">";
+            const auto from = body.find(open);
+            std::string value;
+            if (from != std::string::npos) value = body.substr(from + open.size(), body.find('<', from + open.size()) - from - open.size());
+            params.push_back(value);
+        }
+        write_text(folder.directory / "xml" / "story_campaign_underworld.xml", "<?xml version=\"1.0\" ?>\n<Story>\n"
+            + event("Test_Start_Mission", "STORY_ELAPSED", {"1"}, "LINK_TACTICAL", params) + "</Story>\n");
+    }
+    auto layered = base_mounts();
+    layered.insert(layered.begin(), {"stock-mission-overlay", folder.directory, "data", {}});
+    const Installed installed(layered);
+    const auto plan = installed.plan();
+    const auto services = must(cp::prepare_live_campaign_services(*installed.files, installed.loaded.catalog, installed.data, installed.types, plan, "Normal_Default"));
+    auto root = must(cp::CampaignRoot::create(plan, services));
+    const auto space = must(cp::prepare_stock_space_entry(*installed.files, installed.loaded.catalog, installed.data, installed.types, *root.plan()));
+    must(cp::configure_live_campaign_conflicts(root, *installed.files, installed.loaded.catalog, installed.data, installed.types, space));
+    auto* game = root.game();
+    const auto underworld = installed.player_of(plan, "Underworld");
+    eawr::platform::ThreadWorkerAdapter executor(1);
+    gc::TypeId team{};
+    for (const auto& binding : plan.type_bindings()) if (binding.original_type == mission.team) team = binding.id;
+    eawr::sim::EntityId tyber{};
+    for (const auto& object : game->galaxy().snapshot()->actor_records())
+        if (!object.dead && object.owner == underworld && object.original_type == team) tyber = object.id;
+    if (!tyber) throw std::runtime_error(std::string(mission.label) + ": Tyber's company is not at the mission planet");
+    gc::SeatId human{};
+    for (const auto& seat : installed.options.seats) if (seat.kind == gc::SeatKind::human) human = seat.seat_id;
+    must(game->submit({{game->completed_tick(), human, 1}, gc::LaunchFromSurface{{tyber}, 0, 0}}));
+    std::vector<std::string> presented, problems;
+    bool battled{};
+    for (int i = 0; i < 6000; ++i) {
+        const auto tick = must(game->step(executor));
+        for (const auto& command : tick.battle_presentation)
+            if (command.verb == cp::verb_story_presentation && !command.arguments.empty())
+                if (const auto* type = std::get_if<std::string>(&command.arguments[0].data)) presented.push_back(*type);
+        for (const auto& row : tick.diagnostics)
+            if (row.severity == eawr::core::Severity::error && std::find(problems.begin(), problems.end(), row.message) == problems.end())
+                problems.push_back(row.message);
+        for (const auto& row : tick.battle_scripts) // a script error stops its thread: the mission would stall
+            if (row.code == eawr::script::authoritative::codes::script_error && std::find(problems.begin(), problems.end(), row.message) == problems.end())
+                problems.push_back(row.message);
+        if (const auto* battle = game->battle()) {
+            battled = true;
+            if (battle->completed_tick() > 3600) break;
+        }
+        if (tick.result) break;
+    }
+    expect(battled, std::string(mission.label) + ": the mission's battle is entered");
+    expect(std::find(presented.begin(), presented.end(), "ADD_OBJECTIVE") != presented.end(),
+        std::string(mission.label) + ": the mission's objectives appear");
+    expect(problems.empty(), std::string(mission.label) + ": two minutes of the mission raise no error");
+    for (const auto& line : problems) std::cerr << "  " << mission.label << ": " << line << '\n';
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -623,6 +700,11 @@ int main(int argc, char** argv) {
         if (only.empty()) { story_battle(true); story_battle(false); }
         if (only.empty() || only == "walk") story_walk(true);
         if (only.empty()) story_walk(false);
+        if (only.empty() || only == "missions") {
+            stock_mission({"Mission 2 (Yavin)", "Underworld_ActI_M02_Start", "Yavin", "Tyber_Zann_Team_No_Peacebringer"});
+            stock_mission({"Mission 9 (Carida)", "Underworld_ActII_M09_Start", "Carida", "Tyber_Zann_Team_No_Peacebringer"});
+            stock_mission({"Mission 12 (Kuat)", "Underworld_ActII_M12_Start", "Kuat", "Tyber_Zann_Team"});
+        }
     } catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
     return galactic_test::failures ? 1 : 0;
 }

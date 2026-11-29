@@ -1066,7 +1066,7 @@ void register_functions(ScriptScheduler& scripts, const HostPtr& host, std::vect
     });
     // L-54 forms/ranges; GR-01: all GameRandom forms draw on the instance's own
     // seeded stream (fidelity list: the retail synchronized generator is shared by the game).
-    add("GameRandom", [](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+    const Binding game_random = [](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
         if (arguments.size() > 2) return fail("GameRandom expects zero, one or two numbers");
         std::int32_t a = 0, b = 65535;
         bool invalid = false;
@@ -1093,7 +1093,11 @@ void register_functions(ScriptScheduler& scripts, const HostPtr& host, std::vect
         }
         const std::uint64_t span = static_cast<std::uint64_t>(steps) + 1U;
         return one(number(LuaNumber(lo + static_cast<std::int64_t>(context.random().next_below(span)))));
-    });
+    };
+    add("GameRandom", game_random);
+    // RGC-195/199: a battle script's GameRandom.Free_Random takes GameRandom's forms and draws on the same stream (the
+    // original's free stream leaves the game stream alone; in single player either is safe, RGC-199).
+    if (auto added = scripts.register_free_random(game_random); !added) errors.push_back(added.error());
     // Create_Position(x, y, z): the retail global takes three numbers (fewer is one script error, a non-number among
     // the first three another; extra arguments are ignored) and answers a position wrapper holding them as floats.
     add("Create_Position", [](BindingContext&, const ValueList& arguments) -> core::Result<ValueList> {

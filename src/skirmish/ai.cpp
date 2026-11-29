@@ -112,6 +112,9 @@ script::foc::AiSetup ai_setup(const SkirmishStart& start, const StartInputs& inp
         // enter the freestore on their own, nor do ships without a locomotor (WAB-71 droids).
         type.locomotor = (unit.kind == units::UnitKind::ship && unit.movement.max_speed.has_value() && unit.locomotion) ||
             unit.kind == units::UnitKind::squadron;
+        // A fighter has a locomotor too (a lone hero fighter such as the Millennium Falcon flies on its own), though craft
+        // stay out of the freestore.
+        type.moves = type.locomotor || (unit.kind == units::UnitKind::craft && unit.movement.max_speed.has_value() && unit.locomotion);
         type.cancels_hyperspace = unit.cancels_hyperspace;
         type.star_base = unit.star_base;
         type.selectable = unit.selectable;

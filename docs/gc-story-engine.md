@@ -132,6 +132,11 @@ to be an agreed tick. So the story keeps its own lines and the presentation repo
   and the story-forced victory of WGS-130, and the tutorial's retreat refusal), the text, speech and objective rewards go to
   the battle presentation (`verb_story_presentation`), and the battle's speech lines end at once (a deviation until the battle
   presentation plays story speech). The plot's state is saved with the child's script engine.
+- **Players and map objects (WST-120).** A story battle has every campaign player in it, each playable faction's player
+  with its own relations, and keeps the mission map's objects of every faction with a player, so a mission script finds the
+  Rebel fleet of the Underworld's Kuat mission. The missions' Lua calls that change the battle (`Stop`, `Hyperspace_Away`,
+  `Force_Ability_Recharge`, `Make_Ally` / `Make_Enemy`, `Reinforce_Unit`) are the tactical rules TL-21..25; `Make_Ally` and
+  `Make_Enemy` keep the stance as a team change of the story battle.
 - **Story battles in the viewer.** A campaign battle's feed carries the battle scripts' letterbox, story camera and fade,
   control lock and presentation calls as a skirmish battle's does, so a story mission's cinematic plays. The text and
   objective rewards become the same objective and screen-text events the galactic HUD reads (objectives numbered by a

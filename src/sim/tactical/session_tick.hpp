@@ -174,6 +174,8 @@ private:
     bool hold_victory_test(const TswDeferredVictory& test);
     void run_victory_test(const TswDeferredVictory& test);
     void story_command(const PlayerCommand& command, const ScriptStoryPayload& story);
+    void stance_command(const ScriptStancePayload& stance);
+    void apply_story_teams(std::vector<SnapshotPlayer>& players) const;
     // WST-45 Set_Cannot_Be_Killed, read by every hit this tick builds.
     [[nodiscard]] bool unkillable(EntityId id) const noexcept {
         return std::binary_search(story_world_.unkillable.begin(), story_world_.unkillable.end(), id);

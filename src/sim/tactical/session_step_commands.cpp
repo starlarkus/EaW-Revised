@@ -851,6 +851,30 @@ core::Result<void> session_detail::Tick::commands() {
             story_command(command, *story);
             continue;
         }
+        if (const auto* stance = std::get_if<ScriptStancePayload>(&command.payload)) {
+            if (!impl_->setup.story) { // TL-24: only a story battle keeps stance changes
+                diagnostics.push_back(detail::diagnostic(diagnostic_codes::command_rejected,
+                    command_context(command.key) + ": stance change in a battle without a story", {}, core::Severity::warning));
+                continue;
+            }
+            stance_command(*stance);
+            continue;
+        }
+        if (const auto* recharge = std::get_if<ScriptRechargePayload>(&command.payload)) {
+            // TL-23: the ability's recharge starts now, at its authored length (nothing when that is zero) or lasting the
+            // given frames. A dead or unknown unit, or one without that ability, is skipped silently.
+            for (const auto id : command.units) {
+                const auto found = staged.find(id);
+                if (found == staged.end() || !found->second.abilities) continue;
+                const auto* profile = impl_->abilities.find(found->second.state.type_id);
+                const auto slot = profile ? ability_slot(*profile, recharge->ability) : std::nullopt;
+                if (!slot) continue;
+                const auto frames = recharge->authored ? profile->abilities[*slot].recharge_frames : recharge->frames;
+                if (recharge->authored && frames == 0) continue;
+                found->second.abilities->slots[*slot].ready_tick = tick + frames;
+            }
+            continue;
+        }
         // #530: a buy, cancel or reinforce acts on the issuer's economy.
         if (const auto* reveal = std::get_if<RevealAllPayload>(&command.payload)) {
             if (auto applied = lanes.apply_reveal(command, reveal, issuer); !applied) return applied;

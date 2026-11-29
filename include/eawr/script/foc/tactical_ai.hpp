@@ -74,6 +74,9 @@ inline constexpr std::string_view verb_special_fire = "foc.special_fire"; // iss
 inline constexpr std::string_view verb_tactical_superweapon = "foc.tsw_request"; // issuer, unit, stage (TswStage as a number; TSW-07, legacy #1713)
 inline constexpr std::string_view verb_make_invulnerable = "foc.make_invulnerable"; // issuer, unit, enabled (TL-03)
 inline constexpr std::string_view verb_despawn = "foc.despawn"; // issuer, unit (#7886)
+inline constexpr std::string_view verb_stop = "foc.stop"; // issuer, unit (TL-21: Lua Stop, the player's stop order)
+inline constexpr std::string_view verb_force_recharge = "foc.force_recharge"; // issuer, unit, AbilityKind, frames or -1 (TL-23)
+inline constexpr std::string_view verb_stance = "foc.stance"; // issuer, player, other, ally (TL-24: Make_Ally / Make_Enemy)
 inline constexpr std::string_view verb_teleport_and_face = "foc.teleport_and_face"; // issuer, unit, target unit
 inline constexpr std::string_view verb_teleport_position = "foc.teleport_position"; // issuer, unit, x, y, z (Lua Teleport)
 inline constexpr std::string_view verb_hide = "foc.hide"; // issuer, unit, hidden
@@ -150,6 +153,7 @@ struct AiType {
     bool point_defence_script{};
     bool corrupt_systems_script{};    // WHE-67: ObjectScript_IG2000 proximity/area activation
     bool locomotor{};                 // BEHAVIOR_LOCO: it has a motion profile or is a squadron
+    bool moves{};                     // TL-16/22, MV-50: it has a locomotor at all (a craft too); the Lua locomotor calls ask this
     bool cancels_hyperspace{};        // TL-17: fighter or simple space locomotor
     bool star_base{};                 // BEHAVIOR_DUMMY_STAR_BASE
     bool selectable{};                // WSU-21: SELECTABLE behaviour in the battle domain (Is_Selectable)

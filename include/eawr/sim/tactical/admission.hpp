@@ -54,6 +54,8 @@ EAWR_PAYLOAD_POLICY(ScriptSelectablePayload, engine_only);
 EAWR_PAYLOAD_POLICY(ScriptPreventAiPayload, engine_only);
 EAWR_PAYLOAD_POLICY(ScriptCancelHyperspacePayload, engine_only);
 EAWR_PAYLOAD_POLICY(ScriptStoryPayload, engine_only);
+EAWR_PAYLOAD_POLICY(ScriptRechargePayload, engine_only);
+EAWR_PAYLOAD_POLICY(ScriptStancePayload, engine_only);
 EAWR_PAYLOAD_POLICY(LandGarrisonPayload, human_wire);
 EAWR_PAYLOAD_POLICY(LandUnloadPayload, human_wire);
 EAWR_PAYLOAD_POLICY(TacticalSuperweaponPayload, human_wire);

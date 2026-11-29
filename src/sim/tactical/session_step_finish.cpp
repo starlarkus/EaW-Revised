@@ -264,6 +264,44 @@ void session_detail::Tick::story_command(const PlayerCommand& issued, const Scri
     }
 }
 
+// TL-24: Make_Ally puts `other` on `player`'s current team; Make_Enemy puts it back on its battle-start team, or on a team of
+// its own (one above every battle-start team, plus its identity) when that is `player`'s team. A player back on its start
+// team leaves the list.
+void session_detail::Tick::stance_command(const ScriptStancePayload& stance) {
+    auto& teams = story_world_.teams;
+    const auto start_team = [&](const PlayerId id) {
+        for (const auto& row : impl_->setup.players) if (row.player_id == id) return row.team_id;
+        return TeamId{};
+    };
+    const auto current = [&](const PlayerId id) {
+        const auto at = std::lower_bound(teams.begin(), teams.end(), id, [](const StoryTeam& row, PlayerId value) { return row.player < value; });
+        return at != teams.end() && at->player == id ? at->team : start_team(id);
+    };
+    TeamId team = current(stance.player);
+    if (!stance.ally) {
+        team = start_team(stance.other);
+        if (team == current(stance.player)) {
+            TeamId highest{};
+            for (const auto& row : impl_->setup.players) highest = std::max(highest, row.team_id);
+            team = static_cast<TeamId>(highest + 1 + stance.other);
+        }
+    }
+    const auto at = std::lower_bound(teams.begin(), teams.end(), stance.other, [](const StoryTeam& row, PlayerId value) { return row.player < value; });
+    const bool present = at != teams.end() && at->player == stance.other;
+    if (team == start_team(stance.other)) { if (present) teams.erase(at); }
+    else if (present) at->team = team;
+    else teams.insert(at, StoryTeam{stance.other, team});
+}
+
+void session_detail::Tick::apply_story_teams(std::vector<SnapshotPlayer>& players) const {
+    if (!impl_->setup.story) return;
+    for (auto& player : players) {
+        player.team_id = TeamId{};
+        for (const auto& row : impl_->setup.players) if (row.player_id == player.player_id) player.team_id = row.team_id;
+        for (const auto& row : story_world_.teams) if (row.player == player.player_id) player.team_id = row.team;
+    }
+}
+
 void session_detail::Tick::tsw_defer_victory(const TswDeferredVictory& test) {
     // Nothing is ever dropped, and the list stays small without a cap. A unit test reads only the loser's owner and the
     // state at the release, so a second unit entry for the same owner repeats the first one's answer: one per owner is
@@ -462,6 +500,7 @@ core::Result<void> session_detail::Tick::finalize_defences() {
         if (!radar) return core::Result<void>::failure(radar.error());
         finalized_->players = std::move(radar).value();
     } else finalized_->players = impl_->snapshot_players;
+    apply_story_teams(*finalized_->players); // TL-24: combat and presentation read the stance changes from here
     if (!projectile_defence_order_.empty()) {
         std::vector<std::uint8_t> registered(survivors.size()), jammer_only(survivors.size());
         const auto prepared = executor.execute_phase("projectile-defence-lifecycle", tick_partition_count,

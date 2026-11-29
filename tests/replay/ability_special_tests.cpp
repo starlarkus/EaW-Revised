@@ -3158,4 +3158,37 @@ void test_concentrate_autofire() {
     }
 }
 
+
+void test_script_recharge() {
+    // TL-23: Lua Force_Ability_Recharge. The order starts the named ability's recharge at its tick: with frames it lasts that
+    // long, authored it lasts the ability's own recharge; a unit without the ability is left alone; the order replays.
+    const auto table = abilities({1});
+    const auto authored = table.profiles.front().abilities.front().recharge_frames;
+    auto created = tactical::TacticalSession::create(setup(), {}, durability(), motion(), std::nullopt, {}, {}, table);
+    expect(static_cast<bool>(created), "TL-23: session creates");
+    if (!created) return;
+    auto session = std::move(created).value();
+    const eawr::sim::InlineExecutor executor;
+    expect(static_cast<bool>(session.submit(command(0, 1, 0, 1, tactical::ScriptRechargePayload{tactical::AbilityKind::turbo, false, 600}))),
+        "TL-23: a recharge with frames submits");
+    expect(static_cast<bool>(session.submit(command(0, 1, 1, 2, tactical::ScriptRechargePayload{tactical::AbilityKind::turbo, false, 600}))),
+        "TL-23: a recharge for a unit without the ability submits");
+    expect(!session.submit(command(0, 1, 2, 1, tactical::ScriptRechargePayload{tactical::AbilityKind::turbo, true, 5})),
+        "TL-23: an authored recharge that names frames is refused");
+    expect(static_cast<bool>(session.step(executor)), "TL-23: the recharge tick steps");
+    const auto first = session.ability_state(1);
+    const auto other = session.ability_state(2);
+    expect(first && first->slots.front().ready_tick == 600, "TL-23: the recharge lasts the given frames from the order's tick");
+    expect(other && other->slots.front().ready_tick == 0, "TL-23: a unit without the ability is left alone");
+    expect(static_cast<bool>(session.submit(command(1, 1, 3, 1, tactical::ScriptRechargePayload{tactical::AbilityKind::turbo, true, 0}))),
+        "TL-23: an authored recharge submits");
+    expect(static_cast<bool>(session.step(executor)), "TL-23: the authored tick steps");
+    const auto again = session.ability_state(1);
+    expect(again && again->slots.front().ready_tick == 1 + authored, "TL-23: the authored recharge lasts the ability's recharge");
+    const auto recorded = session.record();
+    const auto bytes = tactical::write_replay(recorded);
+    const auto parsed = bytes ? tactical::parse_replay(bytes.value(), "recharge") : eawr::core::Result<tactical::TacticalReplay>::failure(eawr::core::Diagnostic{});
+    expect(parsed && parsed.value().commands == recorded.commands, "TL-23: the recharge orders round-trip through the replay");
+}
+
 } // namespace ability_tests

@@ -201,7 +201,7 @@ bool planet_listed(const std::vector<std::string>& tokens, std::string_view plan
     return std::any_of(tokens.begin(), tokens.end(), [&](const std::string& name) { return upper(name) == wanted; });
 }
 
-// WST-112: corruption kinds as numbers. The event's keyword (Event_Param2) is read through the shared name table, exact
+// WST-112: corruption kinds as numbers. The event's keyword (its second parameter) is read through the shared name table, exact
 // spelling (WST-08): absent is CORRUPTION_ANY, a spelling outside the corruption rows reads as the table's fallback 0. The
 // session's corruption notices spell each kind with the CORRUPTION_ prefix.
 constexpr int corruption_none = -1, corruption_any = 8;

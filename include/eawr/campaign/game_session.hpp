@@ -105,6 +105,7 @@ struct GameTick {
     std::vector<sim::tactical::AsteroidImpact> asteroid_impacts;
     std::vector<sim::tactical::DamageChange> damage_changes; // transient child presentation facts, not campaign state
     std::vector<script::authoritative::ScriptCommand> battle_presentation; // transient child script presentation
+    std::vector<script::authoritative::ScriptDiagnostic> battle_scripts; // the child scripts' diagnostics of this tick; not campaign state
     std::optional<BattleResult> result;
     std::vector<core::Diagnostic> diagnostics;
     std::vector<BattleChoiceResponse> battle_choice_responses;

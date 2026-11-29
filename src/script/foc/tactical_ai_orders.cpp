@@ -84,6 +84,47 @@ core::Result<authoritative::TacticalOrder> translate_order(const authoritative::
             return bad("malformed issuer");
         return OrderResult::success({static_cast<tactical::PlayerId>(player.value()), {unit->id}, tactical::ScriptDespawnPayload{}});
     }
+    if (command.verb == verb_stop) { // TL-21: the player's stop order for the one object
+        if (arguments.size() != 2) return bad("expects issuer and unit");
+        const auto* issuer = std::get_if<LuaNumber>(&arguments[0].data);
+        const Handle* unit = as_handle(arguments[1], handle_game_object);
+        if (issuer == nullptr || unit == nullptr) return bad("malformed issuer or unit");
+        const auto player = numeric::to_exact_integer(*issuer);
+        if (!player || player.value() < 0 || player.value() > std::numeric_limits<tactical::PlayerId>::max())
+            return bad("malformed issuer");
+        return OrderResult::success({static_cast<tactical::PlayerId>(player.value()), {unit->id}, tactical::StopPayload{}});
+    }
+    if (command.verb == verb_stance) { // TL-24
+        if (arguments.size() != 4) return bad("expects issuer, player, other and ally");
+        const auto* issuer = std::get_if<LuaNumber>(&arguments[0].data);
+        const Handle* player = as_handle(arguments[1], handle_player);
+        const Handle* other = as_handle(arguments[2], handle_player);
+        const auto* ally = std::get_if<bool>(&arguments[3].data);
+        if (issuer == nullptr || player == nullptr || other == nullptr || ally == nullptr) return bad("malformed stance change");
+        const auto by = numeric::to_exact_integer(*issuer);
+        if (!by || by.value() < 0 || by.value() > std::numeric_limits<tactical::PlayerId>::max()
+            || player->id > std::numeric_limits<tactical::PlayerId>::max() || other->id > std::numeric_limits<tactical::PlayerId>::max())
+            return bad("malformed issuer or player");
+        return OrderResult::success({static_cast<tactical::PlayerId>(by.value()), {},
+            tactical::ScriptStancePayload{static_cast<tactical::PlayerId>(player->id), static_cast<tactical::PlayerId>(other->id), *ally}});
+    }
+    if (command.verb == verb_force_recharge) { // TL-23
+        if (arguments.size() != 4) return bad("expects issuer, unit, ability and frames");
+        const auto* issuer = std::get_if<LuaNumber>(&arguments[0].data);
+        const Handle* unit = as_handle(arguments[1], handle_game_object);
+        const auto* kind = std::get_if<LuaNumber>(&arguments[2].data);
+        const auto* frames = std::get_if<LuaNumber>(&arguments[3].data);
+        if (issuer == nullptr || unit == nullptr || kind == nullptr || frames == nullptr) return bad("malformed recharge");
+        const auto by = numeric::to_exact_integer(*issuer);
+        const auto ability = numeric::to_exact_integer(*kind);
+        const auto length = numeric::to_exact_integer(*frames);
+        if (!by || by.value() < 0 || by.value() > std::numeric_limits<tactical::PlayerId>::max() || !ability || ability.value() <= 0
+            || ability.value() > 255 || !length || length.value() < -1 || length.value() > std::numeric_limits<std::uint32_t>::max())
+            return bad("malformed recharge");
+        const bool authored = length.value() < 0;
+        return OrderResult::success({static_cast<tactical::PlayerId>(by.value()), {unit->id}, tactical::ScriptRechargePayload{
+            static_cast<tactical::AbilityKind>(ability.value()), authored, authored ? 0U : static_cast<std::uint32_t>(length.value())}});
+    }
     if (command.verb == verb_teleport_position) {
         if (arguments.size() != 5) return bad("expects issuer, unit and three coordinates");
         const auto* issuer = std::get_if<LuaNumber>(&arguments[0].data);

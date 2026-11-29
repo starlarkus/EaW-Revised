@@ -134,6 +134,7 @@ core::Result<ConflictEntry> build_conflict_entry(const ConflictRecord& record,
     // WGT-121: owner-qualified map admission is a GC rule; skirmish supplies no filter.
     const skirmish::MapObjectFilter map_filter = [&](const auto& placement, const auto& faction, const auto owner) {
         if (static_cast<std::int64_t>(placement.enable_at_level) > static_cast<std::int64_t>(record.station_level)) return false;
+        if (!record.story_plot.empty() && !record.corruption_mission) return true; // WST-120: a story battle keeps its map's objects
         return !placement.branched_discardable || !faction.can_control_planets || placement.marker || placement.marker_behavior
             || owner == record.defender
             || (owner == record.invader && (placement.loads_when_faction_present || record.corruption_mission));

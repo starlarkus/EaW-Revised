@@ -1162,6 +1162,57 @@ void test_story_battle() {
     }
 }
 
+void test_story_stance() {
+    // TL-24: Make_Ally / Make_Enemy in a story battle move the other player onto this player's team and back; the published
+    // players carry it (combat reads them), and it is saved and replayed with the battle. Outside a story battle it is refused.
+    const eawr::sim::InlineExecutor executor;
+    tactical::TacticalSetup setup;
+    setup.players = {{1, 0, 1, tactical::player_flag_commandable}, {2, 1, 2, tactical::player_flag_commandable}, {3, 2, 3, 0}};
+    setup.units = {{10, 1, 1}, {20, 1, 2}, {30, 1, 3}};
+    const auto stance = [](tactical::PlayerId player, tactical::PlayerId other, bool ally, std::uint64_t tick, std::uint64_t sequence) {
+        return tactical::PlayerCommand{{tick, 1, sequence}, {}, tactical::ScriptStancePayload{player, other, ally}};
+    };
+    const auto team_of = [](const tactical::TacticalSession& session, tactical::PlayerId player) {
+        for (const auto& row : session.snapshot()->players()) if (row.player_id == player) return row.team_id;
+        return tactical::TeamId{999};
+    };
+    {
+        auto plain = std::move(tactical::TacticalSession::create(setup)).value();
+        expect(static_cast<bool>(plain.submit(stance(1, 3, true, 0, 0))), "a stance change is a well-formed engine command");
+        expect(plain.step(executor) && team_of(plain, 3) == 2, "TL-24: a battle without a story keeps its teams");
+    }
+    expect(!tactical::TacticalSession::create(setup).value().submit(stance(1, 1, true, 0, 0)), "TL-24: a stance toward oneself is refused");
+    auto marked = setup;
+    marked.story = tactical::StoryBattleSetup{};
+    auto session = std::move(tactical::TacticalSession::create(marked)).value();
+    expect(session.submit(stance(1, 3, true, 0, 0)) && session.submit(stance(3, 1, true, 0, 1)) && session.step(executor),
+        "TL-24: both directions of an alliance submit and step");
+    expect(session.story_world().teams == std::vector<tactical::StoryTeam>{{3, 0}} && team_of(session, 3) == 0
+            && !tactical::players_hostile(session.snapshot()->players(), 1, 3),
+        "TL-24: Make_Ally puts the other player on this player's team, and the two are no longer hostile");
+    const auto saved = session.save_checkpoint_state();
+    expect(session.submit(stance(1, 3, false, 1, 2)) && session.submit(stance(3, 1, false, 1, 3)) && session.step(executor),
+        "TL-24: both directions of a betrayal submit and step");
+    expect(session.story_world().teams.empty() && team_of(session, 3) == 2 && tactical::players_hostile(session.snapshot()->players(), 1, 3),
+        "TL-24: Make_Enemy puts the other player back on its battle-start team");
+    if (saved) {
+        auto restored = std::move(tactical::TacticalSession::create(marked)).value();
+        expect(restored.load_checkpoint_state(saved.value()) && restored.story_world().teams == std::vector<tactical::StoryTeam>{{3, 0}}
+                && team_of(restored, 3) == 0,
+            "TL-24: the team change is saved and restored with the battle");
+    }
+    const auto recorded = session.record();
+    const auto bytes = tactical::write_replay(recorded);
+    const auto parsed = bytes ? tactical::parse_replay(bytes.value(), "stance") : eawr::core::Result<tactical::TacticalReplay>::failure(eawr::core::Diagnostic{});
+    expect(parsed && parsed.value().commands == recorded.commands, "TL-24: the stance orders round-trip through the replay");
+    if (parsed) {
+        auto replayed = tactical::TacticalSession::from_replay(parsed.value());
+        auto& again = replayed.value();
+        while (replayed && again.completed_tick() < session.completed_tick()) static_cast<void>(again.step(executor));
+        expect(replayed && again.state_sha256() == session.state_sha256(), "TL-24: a replay reproduces the stance changes");
+    }
+}
+
 void test_tick_limit() {
     auto created = tactical::TacticalSession::create(tactical::TacticalSetup{});
     auto session = std::move(created).value();
@@ -1263,8 +1314,9 @@ void test_human_seat_admission() {
             std::variant_alternative_t<Index, tactical::CommandPayload>{}}) == tactical::PayloadAuthority::engine_only), ...);
         return engine_count;
     };
-    expect(classify(std::make_index_sequence<std::variant_size_v<tactical::CommandPayload>>{}) == 20U,
-        "CP-1: every payload is classified, including script invulnerability, script despawn, change-owner and story commands as engine-only");
+    expect(classify(std::make_index_sequence<std::variant_size_v<tactical::CommandPayload>>{}) == 22U,
+        "CP-1: every payload is classified, including script invulnerability, script despawn, change-owner, story, recharge and "
+        "stance commands as engine-only");
     tactical::SeatBinding binding{{1}, 2};
     tactical::SeatCommand intent{{0, {1}, 0}, 2, {10}, tactical::StopPayload{}};
     tactical::SeatAdmission admission;
@@ -2210,6 +2262,7 @@ int main(const int argc, const char* const argv[]) {
     test_gripper_metadata_is_not_canonical();
     test_tick_limit();
     test_story_battle();
+    test_story_stance();
     test_setup_validation();
     test_sparse_registry_commit();
     if (failures != 0) {

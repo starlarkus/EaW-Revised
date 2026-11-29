@@ -207,6 +207,12 @@ struct Access {
                 for (std::size_t index = 0; index < world.unkillable.size(); ++index)
                     if (world.unkillable[index] == invalid_entity_id || (index != 0 && world.unkillable[index] <= world.unkillable[index - 1]))
                         throw Invalid("invalid story unkillable list");
+                for (std::size_t index = 0; index < world.teams.size(); ++index) {
+                    const auto& row = world.teams[index];
+                    if ((index != 0 && row.player <= world.teams[index - 1].player)
+                        || std::none_of(v.setup.players.begin(), v.setup.players.end(), [&](const auto& player) { return player.player_id == row.player; }))
+                        throw Invalid("invalid story team change");
+                }
             }
         }
         bool has_fog = v.fog.has_value();

@@ -96,6 +96,7 @@ int main(int argc, char* argv[]) {
     test_script_creation_reference();
     test_script_change_owner();
     test_script_change_owner_edges();
+    test_script_recharge();
     test_script_hold_fire_beam();
     test_script_teleport();
     test_hero_environment_damage_routing();

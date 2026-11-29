@@ -60,7 +60,7 @@
       "path": "src/script/foc/tactical_ai_bindings.cpp",
       "start": "void register_globals(",
       "end": "} // namespace tactical_ai_detail",
-      "sha256_lf": "92694b2bb5cb1a2af5cc61c989ed56b20254b3bfa1485deb30e9fa5b54156453"
+      "sha256_lf": "f41186dd1e1a89417e03c2583df27a1f2f2e9b3e8ab324689ea6cd962f089225"
     },
     "src/script/foc/tactical_ai.cpp#unsupported_plan_calls": {
       "path": "src/script/foc/tactical_ai.cpp",
