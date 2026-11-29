@@ -17,6 +17,7 @@
 #include <vector>
 
 namespace eawr::campaign {
+class StoryBattleRuntime;
 namespace galactic = sim::galactic;
 namespace tactical = sim::tactical;
 namespace authoritative = script::authoritative;
@@ -70,6 +71,13 @@ public:
     galactic::story::Config story_config;
     core::Result<bool> skip_story_mission(galactic::story::Triggered& record); // WST-116
     core::Result<void> play_story_mission_won(const std::string& attacker, const std::string& file); // WST-116
+    bool request_story_battle(galactic::story::Triggered& record, bool replaying); // WST-50
+    core::Result<std::optional<StoryBattleHooks>> story_battle_hooks(const ConflictRecord& record); // WST-45/55
+    core::Result<void> finish_story_battle(const ConflictRecord& context, const BattleResult& result); // WST-51/62/114
+    StoryBattleService story_battle_service;
+    std::optional<StoryBattleRequest> pending_story_battle; // WST-50: queued by the next step's conflict tail; saved (a tail)
+    bool pending_battle_end{}; // WST-114: a skipped battle-end screen closes at the next story service, after its flag poll; saved
+    std::shared_ptr<StoryBattleRuntime> child_story; // the plot of the story battle child, made with the child
     std::vector<GameStoryNotice> story_notices; // current publication only, never saved/hashed
     core::Result<void> story_notice(GameStoryNotice notice);
     // GuiClick and CorruptionDialogOpened commands share the per-seat/tick bound; never saved or hashed.

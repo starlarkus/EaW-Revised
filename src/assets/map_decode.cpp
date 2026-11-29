@@ -393,6 +393,16 @@ void extract_placements(Map& map, const Chunk& main, const ObjectTypeCatalog& ca
                   payload->payload.size(), "placement lacks a valid type CRC", record_ordinal, 1);
         }
         classify_orientation(map, placement, *payload);
+        // BHR-01: the editor hint is the object's hint data pack (1154), chunk 0, micro chunk 1.
+        for (const auto* pack : directs(record, 1154))
+            for (const auto* data : directs(*pack, 0)) {
+                auto fields = detail::parse_minis(*data, map.source);
+                if (!fields) continue;
+                for (const auto& mini : fields.value()) {
+                    std::string text;
+                    if (mini.type == 1 && read_string(mini, text)) placement.hint = std::move(text);
+                }
+            }
         map.placements.push_back(std::move(placement));
     }
 }

@@ -197,6 +197,7 @@ constexpr std::string_view colour_prefix = "MP_Color_";
     const bool land_map = false) {
     MapPlacement placement;
     placement.record = source.key.record_ordinal;
+    if (source.hint) placement.hint = *source.hint;
     for (const auto& field : source.fields) {
         // WGT-121: the authored signed byte is independent of type branch retention.
         if (field.id == 11 && field.bytes.size() == 1) {

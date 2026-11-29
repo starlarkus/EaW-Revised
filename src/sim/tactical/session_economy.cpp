@@ -1469,13 +1469,14 @@ core::Result<void> TacticalSession::Impl::execute_economy(const PlayerCommand& c
             auto* owner = ledger_of(stage.ledgers, created->owner);
             if (profile == nullptr) {
                 // A data-defined unit, squadron or company: the same birth a reinforcement makes (nearest free spot), with
-                // no purchase, queue or population transaction. Each object it makes carries the script reference
+                // no purchase, queue or population transaction, so its owner needs no account of its own (a background
+                // player's units are created like the map's own). Each object it makes carries the script reference
                 // base + k (members in creation order, then the team containers), so same-tick and later script commands
                 // reach it. A reference the world already holds, or more objects than a reference block, aborts the tick
                 // as a staged wrapper has already been returned.
                 const bool spawnable = motion.squadrons.find_squadron(created->type) != nullptr
                     || motion.squadrons.find_craft(created->type) != nullptr || economy.footprint_of(created->type) != nullptr;
-                if (ledger == nullptr || !player || setup.domain != BattleDomain::space || owner == nullptr || !spawnable
+                if (ledger == nullptr || !player || setup.domain != BattleDomain::space || !spawnable
                     || economy.disabled_types.contains(created->type))
                     return Void::failure(detail::diagnostic(diagnostic_codes::invalid_command,
                         "script object factory cannot create the requested type for this player"));

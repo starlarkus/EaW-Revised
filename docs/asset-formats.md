@@ -394,6 +394,10 @@ remains `unsupported_three_axis_order` until a clean composition-order contract 
 available, a missing or malformed mini 5 is `absent`, and a NaN or infinite component is
 `nonfinite`.
 
+A placement's editor hint (BHR-01, the string `Find_Hint` matches) is the object's hint data pack: a direct child `1154`
+of the `1100` record holding chunk `0`, whose micro chunk `1` is the null-terminated text (`Placement::hint`). Stock
+story maps hint their trigger zones, entry positions and named props this way.
+
 Placement mini 2 is the owning player index (signed 32-bit). On the reference and Alderaan maps it
 follows the catalog's faction load order (0 Rebel, 1 Empire, 2 Pirates, 3 Neutral, 7 Hostile); the
 static scene takes that faction's `<Color>` as the placement's team colour (`scene::team_colour_statuses`).

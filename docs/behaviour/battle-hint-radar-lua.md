@@ -17,9 +17,13 @@ Debug-build walk, 2026-11-20, for the tactical hosts' unbound `Find_Hint`, `Find
 - `Find_Hint` and `Find_All_Objects_With_Hint` read `AiSetup::hint_objects`, a creation-ordered list of type, hint string
   and object identity. An entry answers only while its object is live in the world view. The bindings follow BHR-02 and
   BHR-03 exactly, including every error case.
-- **Open (fidelity list):** nothing fills the list yet. The hint string a map placement stores is not decoded from the
-  map data, and marker placements are not world objects, so on stock maps every lookup answers nil or an empty table,
-  which is also the retail answer for a map without hint objects. Because that answer would be silent, each call also records an unsupported-API diagnostic until the host marks map hints as hosted. Decoding the hint chunk and creating hint-bearing
-  map objects is a follow-up; script-spawned hint strings (`Spawn_Unit` hints) wait for that work.
+- A campaign space battle fills the list from its map (`StockSpaceEntry::prepare_ai`), in placement record order: the hint
+  string is the placement's hint data pack (chunk `1154`, chunk `0`, micro chunk `1`; docs/asset-formats.md). A hinted
+  marker placement is not a world object, so the host shows it as a fixed, ownerless object (identities from
+  `first_marker_object` up; position and facing from the placement) that lookups, `Get_Position` and proximity events can
+  use; `Teleport_And_Face` to one moves the caller to its point and keeps its facing. A hinted map object is the battle unit
+  of its type nearest its authored position (whole planar units, lowest identity on a tie), each unit named once. Such a
+  battle marks the hints as hosted. Elsewhere the list stays empty and each call records an unsupported-API diagnostic, as
+  before; script-spawned hint strings (`Spawn_Unit` hints) are not set yet.
 - `Add_Radar_Blip` and `Remove_Radar_Blip` check their arguments like BHR-04 and BHR-05 and, in a battle, stage one presentation request per call (OPC-11 in object-presentation-calls.md); the viewer keeps the blips outside the simulation state. Drawing them is a viewer follow-up. A galactic plan host records a diagnostic of kind unsupported-API per call, since it has no battle radar. Ground-only behaviour is not separated here: both calls are mode-neutral in a battle.
 - Neither pair changes simulation state, so replays, checkpoints and the 76-replay baseline are unaffected.

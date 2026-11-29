@@ -120,6 +120,13 @@ core::Result<authoritative::TacticalOrder> translate_order(const authoritative::
         if (enabled == nullptr) return bad("malformed enabled flag");
         return OrderResult::success(make_order({unit->id}, tactical::ScriptInvulnerablePayload{*enabled}));
     }
+    if (command.verb == verb_cannot_be_killed) {
+        if (arguments.size() != 3 || player.value() > std::numeric_limits<tactical::PlayerId>::max())
+            return bad("expects issuer, unit and flag");
+        const auto* flag = std::get_if<bool>(&arguments[2].data);
+        if (flag == nullptr) return bad("malformed cannot-be-killed flag");
+        return OrderResult::success(make_order({unit->id}, tactical::ScriptStoryPayload{tactical::StoryCommand::cannot_be_killed, 0, *flag}));
+    }
     if (command.verb == verb_hide) {
         if (arguments.size() != 3 || player.value() > std::numeric_limits<tactical::PlayerId>::max())
             return bad("expects issuer, unit and hidden");

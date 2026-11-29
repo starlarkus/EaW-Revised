@@ -1,0 +1,53 @@
+#pragma once
+
+#include "eawr/core/result.hpp"
+#include "eawr/script/authoritative/tactical_bridge.hpp"
+#include "eawr/sim/galactic/story_engine.hpp"
+#include "eawr/sim/tactical/types.hpp"
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace eawr::script::foc { struct StoryPlotLink; }
+
+namespace eawr::campaign {
+
+// WST-45/50/51/55: the battle side of a story mission. The mission's plot and its Lua script run inside the mission's
+// battle: Lua `Story_Event` and the plot API reach the plot, the plot's events call the script's `Story_Event_Trigger`, and
+// the plot's battle rewards act on the battle (victory, victory waits, retreat blocks) or are handed to the battle's
+// presentation (text, speech, objectives). The session makes one for a story battle's child, fresh or restored; the child's
+// script engine runs it (`wrap`), and the session reads its plot when the battle ends.
+class StoryBattleRuntime {
+public:
+    struct Spec {
+        std::string plot; // the mission's plot file as the conflict names it
+        std::vector<sim::galactic::story::SubPlotDef> subplots; // owned by the local player
+        sim::galactic::story::Config config;                    // the galactic plots' tables (factions, speech)
+        std::map<std::string, std::int64_t> flags;              // the one flag table at battle entry (WST-62)
+        sim::tactical::PlayerId owner{};                        // the local player, who issues the battle commands
+    };
+    [[nodiscard]] static core::Result<std::shared_ptr<StoryBattleRuntime>> create(Spec spec);
+    StoryBattleRuntime(const StoryBattleRuntime&) = delete;
+    StoryBattleRuntime& operator=(const StoryBattleRuntime&) = delete;
+    ~StoryBattleRuntime();
+
+    // Get_Story_Plot's view of the mission plot (the battle host's link).
+    [[nodiscard]] std::shared_ptr<const script::foc::StoryPlotLink> link() const;
+    // Wraps the battle host's engine and registers the story verbs on the child.
+    [[nodiscard]] core::Result<std::shared_ptr<script::authoritative::ScriptEngine>> wrap(
+        script::authoritative::ScriptedTacticalSession& session, std::shared_ptr<script::authoritative::ScriptEngine> inner);
+    [[nodiscard]] const sim::galactic::story::Engine& engine() const;
+    [[nodiscard]] const std::string& plot() const;
+    // What the runtime could not apply, once per reason, since the last call.
+    [[nodiscard]] std::vector<std::string> take_notes();
+
+    struct State;
+private:
+    explicit StoryBattleRuntime(std::shared_ptr<State> state) noexcept;
+    std::shared_ptr<State> state_;
+};
+
+} // namespace eawr::campaign

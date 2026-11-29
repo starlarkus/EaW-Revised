@@ -53,9 +53,10 @@ inline ViewUnit build_view_row(const tactical::UnitState& unit, const tactical::
 }
 
 inline std::shared_ptr<const WorldView> build_view(const tactical::TacticalSession& world, const tactical::TacticalSnapshot& snapshot,
-    const sim::PartitionExecutor* executor = nullptr) {
+    const sim::PartitionExecutor* executor = nullptr, std::shared_ptr<const std::vector<ViewUnit>> markers = {}) {
     auto view = std::make_shared<WorldView>();
     view->tick = world.completed_tick();
+    view->markers = std::move(markers);
     const auto snapshot_players = snapshot.players();
     for (std::size_t index = 0; index < snapshot_players.size(); ++index) {
         view->players.push_back(ViewPlayer{snapshot_players[index].player_id, snapshot_players[index].team_id, index});
@@ -114,6 +115,7 @@ inline std::shared_ptr<const WorldView> build_view(const tactical::TacticalSessi
     const bool tsw_gate_open = world.tsw_gate_open();
     view->units.resize(units.size());
     view->capture_candidates.resize(units.size());
+    std::vector<std::vector<tactical::CarriedObject>> carried(units.size());
     const auto prepared = preparation_executor.execute_phase("ai-world-view",
         sim::tick_partition_count, [&](const std::size_t partition) {
       const auto range = sim::partition_range(partition, units.size());
@@ -176,12 +178,30 @@ inline std::shared_ptr<const WorldView> build_view(const tactical::TacticalSessi
                 entry.formation_moving = formation->second;
             }
         }
+        if (!unit.contained.empty()) carried[index] = unit.contained;
         view->units[index] = std::move(entry);
         view->capture_candidates[index] = {{unit.entity_id, unit.owner, unit.position}, unit.type_id,
             !world.arrivals().contains(unit.entity_id)};
       }
     });
     if (!prepared) throw std::runtime_error("AI world view preparation failed: " + prepared.error().message);
+    // The carried passengers (and a company's members), each riding with its transport.
+    for (std::size_t index = 0; index < carried.size(); ++index) {
+        if (carried[index].empty()) continue;
+        const auto& transport = view->units[index];
+        const auto add = [&](auto&& self, const std::vector<tactical::CarriedObject>& objects) -> void {
+            for (const auto& object : objects) {
+                ViewUnit row;
+                row.id = object.entity_id; row.type = object.type_id; row.owner = transport.owner; row.team = transport.team;
+                row.position = transport.position; row.rotation = transport.rotation; row.visible_to = transport.visible_to;
+                row.carrier = transport.id;
+                view->passengers.push_back(std::move(row));
+                self(self, object.members);
+            }
+        };
+        add(add, carried[index]);
+    }
+    std::sort(view->passengers.begin(), view->passengers.end(), [](const ViewUnit& left, const ViewUnit& right) { return left.id < right.id; });
     // SSU-03: the small hidden-upgrade list supplies Lua references; no extra live-entity pass.
     const auto physical_rows = view->units.size();
     for (const auto& account : world.ledgers()) for (const auto& held : account.completed) {
@@ -206,6 +226,8 @@ inline std::shared_ptr<const WorldView> build_turn_view(const sim::PartitionExec
     auto view = std::make_shared<WorldView>();
     view->tick = turn.tick;
     view->players = previous.players;
+    view->markers = previous.markers;
+    view->passengers = previous.passengers;
     for (auto& player : view->players) {
         const auto wallet = std::lower_bound(turn.wallets.begin(), turn.wallets.end(), player.id,
             [](const tactical::ObjectTurnWallet& row, const tactical::PlayerId id) { return row.player < id; });

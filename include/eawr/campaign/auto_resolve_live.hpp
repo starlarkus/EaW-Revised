@@ -19,6 +19,8 @@ struct LiveConflictAdapters {
     GameSession::AutoResolver resolve;
     GameSession::ConflictService admission;
     GameSession::NativeConflictService native_admission;
+    // WST-50: a space story battle's conflict, its persistent forces from the admission's own roster.
+    GameSession::StoryBattleService story_battle;
     AutoResolveOutcomeServices outcomes;
     GameSession::AutoResolveProgressReader progress;
     GameSession::AutoResolveWithdrawal withdraw;

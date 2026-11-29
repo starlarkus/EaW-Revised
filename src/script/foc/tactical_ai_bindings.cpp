@@ -261,6 +261,12 @@ core::Result<ValueList> first_object_of_type(Host& host, BindingContext& context
         context.charge_host_work(visited);
         return one(handle(handle_game_object, unit.id));
     }
+    for (const ViewUnit& unit : host.view->passengers) { // a hero company's member riding in a transport
+        ++visited;
+        if (unit.type != *type) continue;
+        context.charge_host_work(visited);
+        return one(handle(handle_game_object, unit.id));
+    }
     context.charge_host_work(visited);
     return none();
 }
@@ -309,13 +315,26 @@ void register_globals(ScriptScheduler& scripts, const HostPtr& host, std::vector
     // no objective list (the galactic session owns them), so each call validates its arguments like the galactic bindings
     // (galactic_story_scripts.cpp) where the original agrees; the effect a battle has no state for reports unsupported_api.
     // TL-S1/S2: the original sends the event to the active mode's own story mode, which hands it to that battle plot's active
-    // sub-plots. This host has no battle plot, so the event reaches no sub-plot; the call is validated and noted, never quiet.
-    add("Story_Event", [](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+    // sub-plots (WST-55). A story battle stages it for its story runtime with the object's type name; a battle without a plot
+    // validates the call and notes that it reaches no sub-plot, never quietly.
+    add("Story_Event", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
         if (arguments.empty() || arguments.size() > 2 || as_text(arguments[0]) == nullptr)
             return fail("Story_Event expects a name and an optional object");
-        if (arguments.size() == 2 && !std::holds_alternative<std::monostate>(arguments[1].data) && as_handle(arguments[1], handle_game_object) == nullptr)
+        const auto* object = arguments.size() == 2 ? as_handle(arguments[1], handle_game_object) : nullptr;
+        if (arguments.size() == 2 && !std::holds_alternative<std::monostate>(arguments[1].data) && object == nullptr)
             return fail("Story_Event: the second argument must be a game object");
-        context.report(authoritative::codes::unsupported_api, "Story_Event(" + *as_text(arguments[0]) + ") reaches no sub-plot: this battle hosts no story plot");
+        if (!host->story_plots) {
+            context.report(authoritative::codes::unsupported_api, "Story_Event(" + *as_text(arguments[0]) + ") reaches no sub-plot: this battle hosts no story plot");
+            return none();
+        }
+        Value named;
+        if (object != nullptr && host->view) {
+            if (const auto* row = host->view->find(object->id)) {
+                const auto type = host->types.find(row->type);
+                if (type != host->types.end()) named = Value::text(type->second->name);
+            }
+        }
+        context.issue_command(std::string(verb_story_event), {arguments[0], std::move(named)});
         return none();
     });
     // TL-S3: the original takes exactly (player, flag, object or nil, reset Boolean) and reads the battle's own AI flag store,
@@ -436,6 +455,29 @@ void register_globals(ScriptScheduler& scripts, const HostPtr& host, std::vector
             {number(LuaNumber(static_cast<std::int64_t>(issuer))), arguments[0]});
         return none();
     });
+    // FogOfWar.Reveal(player, object or position, radius, radius): a reveal the caller can undo through the object it answers.
+    // The battle does not show a local reveal yet, so the call is validated, noted and answers an object whose Undo_Reveal
+    // does nothing.
+    add("FogOfWar.Reveal", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+        if (!host->view) return fail("FogOfWar.Reveal: command only valid in a tactical game");
+        if (arguments.size() < 3 || as_handle(arguments[0], handle_player) == nullptr)
+            return fail("FogOfWar.Reveal: expected a player, a position or object and a radius");
+        if (!position_of(*host, arguments[1])) return fail("FogOfWar.Reveal: unable to deduce a position from parameter 2");
+        context.report(authoritative::codes::unsupported_api, "FogOfWar.Reveal: local reveals are not shown yet");
+        return one(handle(handle_fog_reveal, 1));
+    });
+    if (auto added = scripts.register_method(handle_fog_reveal, "Undo_Reveal",
+            [](BindingContext&, const ValueList&) -> core::Result<ValueList> { return none(); }); !added)
+        errors.push_back(added.error());
+    // Cancel_Fast_Forward(): ends the player's fast-forward of a cinematic; the battle has no cinematic fast-forward, so there
+    // is nothing to end.
+    add("Cancel_Fast_Forward", [](BindingContext&, const ValueList&) -> core::Result<ValueList> { return none(); });
+    // Select_Object(object): the local selection, presentation only; the battle HUD does not take a script selection yet.
+    add("Select_Object", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+        if (arguments.size() != 1 || as_handle(arguments[0], handle_game_object) == nullptr) return fail("Select_Object expects a game object");
+        context.report(authoritative::codes::unsupported_api, "Select_Object: the battle HUD does not take a script selection yet");
+        return none();
+    });
     // WHE-68 (debug build): parameter 1 is a table of objects, parameter 2 the radius.
     // Entries that are not objects warn; dead objects are skipped; the rest are
     // taken in ID order. Answers a position wrapper and its threat, or nil when
@@ -531,6 +573,47 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
     const auto type = [&](std::string_view name, Binding binding) {
         if (auto added = scripts.register_method(handle_type, name, std::move(binding)); !added) errors.push_back(added.error());
     };
+    // Set_Cannot_Be_Killed(flag) (retail wrapper): exactly one boolean; a team sets it on each member and on itself. A killing
+    // hit then leaves the hull at 1, or where it was when higher (WST-45). Only a story battle keeps the flag; elsewhere the call
+    // is noted and does nothing.
+    object("Set_Cannot_Be_Killed", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+        const ViewUnit* unit = live_object(*host, arguments[0]);
+        if (unit == nullptr) return none();
+        if (arguments.size() != 2)
+            return fail("GameObjectWrapper::Set_Cannot_Be_Killed -- invalid number of parameters.  Expected 1, got "
+                + std::to_string(arguments.size() - 1) + ".");
+        if (!std::holds_alternative<bool>(arguments[1].data))
+            return fail("GameObjectWrapper::Set_Cannot_Be_Killed -- invalid type for parameter 1.  Expected boolean.");
+        if (!host->story_plots) {
+            context.report(authoritative::codes::unsupported_api, "Set_Cannot_Be_Killed: only a story battle keeps the flag");
+            return none();
+        }
+        const auto issue = [&](sim::EntityId id) {
+            context.issue_command(std::string(verb_cannot_be_killed),
+                {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), handle(handle_game_object, id), arguments[1]});
+        };
+        for (const auto member : unit->members) issue(member);
+        issue(unit->id);
+        return none();
+    });
+    // Prevent_Opportunity_Fire(flag): one boolean. The battle does not separate opportunity fire from ordered fire yet, so the
+    // call is validated and noted (Prevent_All_Fire holds all of it).
+    object("Prevent_Opportunity_Fire", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+        if (live_object(*host, arguments[0]) == nullptr) return none();
+        if (arguments.size() != 2 || !std::holds_alternative<bool>(arguments[1].data))
+            return fail("Prevent_Opportunity_Fire expects one boolean");
+        context.report(authoritative::codes::unsupported_api, "Prevent_Opportunity_Fire: opportunity fire is not held apart from ordered fire yet");
+        return none();
+    });
+    // Mark_Parent_Mode_Object_For_Death(): the object's galactic counterpart dies after the battle. A battle-only object (a
+    // script's spawn) has no galactic counterpart and never returns to the galaxy, so there is nothing to mark.
+    object("Mark_Parent_Mode_Object_For_Death", [](BindingContext&, const ValueList&) -> core::Result<ValueList> { return none(); });
+    // Enable_As_Actor(): a player whose units the script moves itself; the player's own AI keeps running here.
+    player("Enable_As_Actor", [](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+        if (arguments.size() != 1) return fail("Enable_As_Actor takes no arguments");
+        context.report(authoritative::codes::unsupported_api, "Enable_As_Actor: the player's AI is not switched to scripted control yet");
+        return none();
+    });
     // Arguments start with the handle itself. A method on a dead object gives nothing (the
     // wrappers assert and return no value).
     object("Is_Valid", [host](BindingContext& context, const ValueList& arguments) {
@@ -728,6 +811,13 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
             return fail("Teleport_And_Face: Expected game object for parameter 1.");
         const ViewUnit* target = live_object(*host, arguments[1]);
         if (target == nullptr) return fail("Teleport_And_Face: Invalid game object given for parameter 1.");
+        if (target->id >= first_marker_object && target->id < tactical::script_creation_namespace) {
+            // BHR-01: a hinted marker is not a battle object, so the caller goes to its point (its facing is kept).
+            context.issue_command(std::string(verb_teleport_position),
+                {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], number(numeric::from_fixed(target->position.x)),
+                 number(numeric::from_fixed(target->position.y)), number(numeric::from_fixed(target->position.z))});
+            return none();
+        }
         context.issue_command(std::string(verb_teleport_and_face),
             {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
         return none();
@@ -1350,6 +1440,8 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
     // other space object has none (debug build: the parent-container query).
     object("Get_Parent_Object", [host](BindingContext&, const ValueList& arguments) -> core::Result<ValueList> {
         const ViewUnit* unit = live_object(*host, arguments[0]);
+        if (unit != nullptr && unit->carrier != 0 && unit_by_id(*host, unit->carrier) != nullptr)
+            return one(handle(handle_game_object, unit->carrier)); // a passenger's parent is its transport
         if (unit == nullptr || !unit->craft || unit_by_id(*host, unit->squadron) == nullptr) return none();
         return one(handle(handle_game_object, unit->squadron));
     });

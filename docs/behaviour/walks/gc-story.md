@@ -384,13 +384,16 @@ Source: **retail build** (the 64-bit executable, static read, 2026-11-28, MIS-E0
 
 Retail's `VICTORY` reward (MIS-E02) names the winning faction in parameter 1 (required; an unknown faction or one without a
 player does nothing) and ends the mode's battle for that faction's player after the 7-second countdown, or after 1 second
-without the announcement when parameter 2 is a non-zero number. The battle-side runtime that runs a mission's plot during
-its battle is the next step; until then a space `LINK_TACTICAL` is refused with its reason.
+without the announcement when parameter 2 is a non-zero number. A space `LINK_TACTICAL` queues a story battle that runs
+the mission's plot and script in the battle (docs/gc-story-engine.md, Story missions).
 
 Cases: MIS-C1, `STORY_VICTORY` for the winner only, a forced trigger with its dependants, the flag setter
 (`victory_and_forced_triggers`). MIS-C2, the FoC story campaign opens: its first (land) mission is played as won, the
 mission's own win flag is set, the starting credits are paid and the corruption tutorial's speech chain runs
-(`story_campaign_opening` in the stock tests).
+(`story_campaign_opening` in the stock tests) MIS-C3, a space story battle on the installed data: queued from `LINK_TACTICAL`, entered with
+Tyber Zann's fleet, its plot holds ordinary victory and blocks both sides' retreat, its script's `Story_Event` reaches the
+plot (the objectives appear), and a short test plot's `VICTORY` ends the battle, hands the win flag back and closes the
+battle-end screen after the flag poll (`galactic_story_battle_stock`).
 
 ## Story summary pause
 

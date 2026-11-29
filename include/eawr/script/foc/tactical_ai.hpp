@@ -39,6 +39,8 @@
 #include <utility>
 
 namespace eawr::script::foc {
+
+struct StoryPlotLink;
 // FC-76: synchronized scoring seconds use single-precision integer conversion
 // and division, then widen exactly for Lua. Distinct from the mode clock.
 [[nodiscard]] numeric::LuaNumber scoring_seconds(std::uint64_t frame) noexcept;
@@ -84,6 +86,15 @@ inline constexpr std::string_view verb_prevent_ai_usage = "foc.prevent_ai_usage"
 inline constexpr std::string_view verb_prevent_all_fire = "foc.prevent_all_fire"; // issuer, unit, enabled
 inline constexpr std::string_view verb_change_owner = "foc.change_owner"; // issuer, unit, new owner player
 inline constexpr std::string_view verb_take_damage = "foc.take_damage"; // issuer, unit, amount[, HardPoints index] (HD-30)
+// WST-55: Lua Story_Event(name[, object]) in a story battle: the name, then the object's type name or nil. The battle's story
+// runtime takes it out of the service report in command order; it never reaches the world.
+inline constexpr std::string_view verb_story_event = "foc.story_event";
+// WST-45: a story reward on the battle world (ScriptStoryPayload): issuer player, action, player, flag.
+inline constexpr std::string_view verb_story_world = "foc.story_world";
+// WST-45 Lua Set_Cannot_Be_Killed in a story battle: issuer, unit, flag (ScriptStoryPayload cannot_be_killed on the unit).
+inline constexpr std::string_view verb_cannot_be_killed = "foc.cannot_be_killed";
+// The object FogOfWar.Reveal answers; its Undo_Reveal is the only method.
+inline constexpr std::uint32_t handle_fog_reveal = 21;
 // legacy #6634 (HCB-75): Letter_Box_In / Letter_Box_Out from a tactical script, a presentation verb: "in" or "out", then the seconds as
 // text. It never reaches the world (ScriptedTacticalSession::register_presentation_verb); the viewer draws the battle bands.
 inline constexpr std::string_view verb_letter_box = authoritative::verb_tactical_letter_box;
@@ -97,6 +108,10 @@ inline constexpr std::string_view verb_campaign_retreat = "foc.campaign_retreat"
 
 // Event producer of the engine side (EventKey::producer).
 inline constexpr std::uint32_t producer_foc_engine = authoritative::first_simulation_producer;
+// WST-55: the calls a story battle's runtime makes on its story script (Base_Definitions, main, Story_Event_Trigger).
+inline constexpr std::uint32_t producer_foc_story = authoritative::first_simulation_producer + 3;
+// The story script of a story battle: one instance, between the plan and object instance ranges.
+inline constexpr std::uint64_t story_battle_instance = std::uint64_t{1} << 35;
 
 // A weapon hardpoint of a type as the AI threat grid reads it (#449, PG-02).
 struct AiWeapon {
@@ -469,6 +484,16 @@ struct AiHintObject {
     sim::EntityId entity{};
 };
 
+// BHR-01: a map marker with an editor hint (a trigger zone, an entry position). Markers are not battle objects; the host
+// shows each as a fixed, ownerless object with an identity from first_marker_object up, which Find_Hint answers.
+inline constexpr std::uint64_t first_marker_object = std::uint64_t{1} << 62;
+struct AiMarkerObject {
+    sim::EntityId entity{};
+    sim::tactical::TypeId type{};
+    sim::math::Vec3 position{};
+    sim::math::Fixed yaw_degrees{};
+};
+
 struct AiSetup {
     // #3780: selects the goal mode, plan directory, templates and freestore tag; space is the default.
     sim::tactical::BattleDomain domain{sim::tactical::BattleDomain::space};
@@ -509,12 +534,19 @@ struct AiSetup {
     // mode, the galaxy, in a campaign battle). Rebuilt from the campaign plan whenever the child is prepared; never saved, never
     // part of the closure hash or a replay input. Empty in a skirmish, which has no planet objects.
     std::vector<std::uint64_t> galactic_planets;
+    // The hinted markers hint_objects names (first_marker_object up, ascending).
+    std::vector<AiMarkerObject> markers;
     // True once the host fills hint_objects from the map data. While false the lookups still answer from the list but
     // note per call that map hint objects are not hosted, so an empty answer is never silent.
     bool hint_objects_hosted{false};
     // Where Spawn_Special_Weapon stands its object: the map's first special-weapon source (raised by its Layer_Z_Adjust).
     // Absent: the origin (our choice; original behavior without a source is not verified).
     std::optional<sim::math::Vec3> special_weapon_source;
+    // WST-45/55: a story battle's plot, for Get_Story_Plot and Story_Event; null in every other battle. With it, `wrap_engine`
+    // receives the host's engine when the child binds (fresh or restored) and returns the engine the session runs.
+    std::shared_ptr<const StoryPlotLink> story_plots;
+    std::function<core::Result<std::shared_ptr<authoritative::ScriptEngine>>(authoritative::ScriptedTacticalSession&,
+        std::shared_ptr<authoritative::ScriptEngine>)> wrap_engine;
 };
 
 // The AI XML files the goal system reads (#449), as logical paths.

@@ -1,4 +1,5 @@
 #include "eawr/campaign/space_entry.hpp"
+#include "eawr/campaign/story_plots.hpp"
 #include "eawr/vfs/vfs.hpp"
 #include "eawr/battle/start.hpp"
 #include "eawr/campaign/mp_lobby_catalog.hpp"
@@ -202,8 +203,12 @@ core::Result<std::string> map_path(std::string name) {
 void add_type_root(const units::UnitTables& raw, tt::TypeId id, std::set<std::string>& roots) {
     for (const auto& type : raw.units) if (battle::type_id(type.id) == id) { roots.insert(key(type.id)); return; }
 }
-std::set<std::string> record_roots(const units::UnitTables& raw, const ConflictRecord& record) {
+std::set<std::string> record_roots(const units::UnitTables& raw, const ConflictRecord& record,
+    const std::map<std::string, std::vector<std::string>>& story_types = {}) {
     std::set<std::string> roots;
+    if (!record.story_plot.empty())
+        if (const auto story = story_types.find(gc::story::upper(record.story_plot)); story != story_types.end())
+            for (const auto& name : story->second) if (raw.find(name)) roots.insert(key(name));
     for (const auto& force : record.forces) if (force.role != ForceRole::retained) {
         add_type_root(raw, force.tactical_type ? force.tactical_type : force.type, roots);
         if (force.purchase_type) add_type_root(raw, force.purchase_type, roots);
@@ -432,6 +437,9 @@ struct StockSpaceEntry::Impl {
     std::map<std::string, script::foc::ai::PlayerType, std::less<>> multiplayer_ai_players;
     std::map<std::string, std::string> ai_modules;
     std::map<std::string, core::Diagnostic> ai_module_refusals;
+    // WST-45: the object types a story battle's script names (its quoted names that are object types), by upper-cased plot
+    // file: they join that battle's unit tables, as a script can create them.
+    std::map<std::string, std::vector<std::string>> story_types;
     struct Briefing { gc::PlayerId player{}; SpaceBriefingContent attacker, defender; };
     std::vector<Briefing> briefings;
     // Presentation-only last-entry copy. Never part of a native checkpoint or hash.
@@ -625,6 +633,7 @@ core::Result<std::shared_ptr<const StockSpaceEntry>> prepare_stock_space_entry(c
         impl->briefings.push_back(std::move(briefing));
     }
     std::set<std::string> maps, mission_maps;
+    std::vector<std::string> mission_plots; // the space corruption missions' tactical plots (WST-45)
     std::vector<std::string> unnamed_missions; // mission map names that name no map path, in planet order
     for (const auto& location : plan.locations()) if (location.planet) {
         const auto* planet = data.planet(location.original_type);
@@ -647,6 +656,7 @@ core::Result<std::shared_ptr<const StockSpaceEntry>> prepare_stock_space_entry(c
             auto mission = map_path(text(object, prefix + "Map_Name"));
             if (mission) mission_maps.insert(std::move(mission).value());
             else unnamed_missions.push_back(mission.error().message);
+            if (const auto script = text(object, prefix + "Script_Name"); !script.empty()) mission_plots.push_back(script);
         }
         if (const auto* abilities = object.value("Abilities")) {
             for (const auto& ability : abilities->value.children) if (key(ability.name) == "GALAXY_WIDE_UPGRADE_ABILITY") {
@@ -667,6 +677,41 @@ core::Result<std::shared_ptr<const StockSpaceEntry>> prepare_stock_space_entry(c
             if (!upgrade) return Result::failure(upgrade.error());
             if (!upgrade.value()) continue;
             if (!text(*upgrade.value(), "Previous_Upgrade_Level_Type").empty()) impl->nonfirst_upgrades.push_back(name);
+        }
+    }
+    // WST-50: a solo story campaign also prepares the maps of the space story battles its plots link to. WST-45: the object
+    // types each story battle's script names (story battles and space corruption missions) load with the campaign.
+    if (plan.mode() != CampaignSetupMode::multiplayer) {
+        if (auto plots = load_story_plots(filesystem, data, plan)) {
+            for (const auto& name : story_space_maps(plots.value().subplots)) {
+                auto mission = map_path(name);
+                if (mission) mission_maps.insert(std::move(mission).value());
+                else unnamed_missions.push_back(mission.error().message);
+            }
+            const auto missions = load_story_missions(filesystem, plots.value().subplots, mission_plots);
+            for (const auto& [plot, subplots] : missions.plots)
+                for (const auto& sub : subplots) {
+                    if (sub.script.empty()) continue;
+                    auto bytes = filesystem.open("Data/Scripts/Story/" + std::string(core::trim_view(sub.script)) + ".lua");
+                    if (!bytes) continue;
+                    const std::string_view source(reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size());
+                    std::set<std::string> named;
+                    for (std::size_t at = source.find('"'); at != std::string_view::npos; at = source.find('"', at + 1)) {
+                        const auto end = source.find('"', at + 1);
+                        if (end == std::string_view::npos) break;
+                        const auto word = source.substr(at + 1, end - at - 1);
+                        at = end;
+                        if (word.empty() || word.size() > 128 || !std::all_of(word.begin(), word.end(), [](char c) {
+                                return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-'; })) continue;
+                        if (const auto* found = catalog.find(std::string(word), data::Category::game_object)) named.insert(found->id);
+                    }
+                    for (const auto& name : named) {
+                        // The catalog's own spelling, so a type the campaign also loads is not named twice.
+                        const auto known = std::find_if(load_types.begin(), load_types.end(), [&](const auto& row) { return key(row) == key(name); });
+                        load_types.insert(known == load_types.end() ? name : *known);
+                        impl->story_types[plot].push_back(known == load_types.end() ? name : *known);
+                    }
+                }
         }
     }
     // CGS-13/22: one cut for the unit-table loader. A named type whose variant base is absent never reaches it (it would
@@ -1230,7 +1275,7 @@ core::Result<ResolvedConflictEntry> StockSpaceEntry::resolve(const ConflictRecor
     input.map.tables = &possible.value();
     auto prepared = prepare_space_entry(conflict, input, first_free, impl_->plan.galaxy().seed);
     if (!prepared) return core::Result<ResolvedConflictEntry>::failure(prepared.error());
-    auto roots = record_roots(raw, prepared.value().conflict);
+    auto roots = record_roots(raw, prepared.value().conflict, impl_->story_types);
     roots.insert(upgrade_roots.begin(), upgrade_roots.end());
     auto selected = reachable_tables(raw, std::move(roots), input.map.placements, true);
     if (!selected) return core::Result<ResolvedConflictEntry>::failure(selected.error());
@@ -1327,11 +1372,15 @@ core::Result<ResolvedConflictEntry> StockSpaceEntry::resolve(const ConflictRecor
     registered.erase(std::unique(registered.begin(), registered.end()), registered.end());
     // The final record includes only upgrades that found a holder. Derive its
     // exact closure again so restore/AI/presentation need no mutable cache or GC snapshot.
-    auto exact = reachable_tables(raw, record_roots(raw, entry.value().conflict), input.map.placements, true);
+    auto exact = reachable_tables(raw, record_roots(raw, entry.value().conflict, impl_->story_types), input.map.placements, true);
     if (!exact) return core::Result<ResolvedConflictEntry>::failure(exact.error());
     input.map.tables = &exact.value();
     entry.value().conflict.tactical.content_identity = units::content_identity(exact.value());
     entry.value().conflict.tactical.native_scene = native_scene_selection(impl_->replay_source, exact.value());
+    // WST-45: a battle with a mission plot (a story battle or a corruption mission) in a solo game carries its story, whose
+    // plot runs in the battle and owns the victory waits and retreat blocks.
+    if (!record.story_plot.empty() && impl_->plan.mode() != CampaignSetupMode::multiplayer)
+        entry.value().conflict.tactical.story = tt::StoryBattleSetup{};
     auto rebound = space_entry_content(entry.value().conflict.tactical, input.map);
     if (!rebound) return core::Result<ResolvedConflictEntry>::failure(rebound.error());
     if (auto rules_bound = bind_space_rules(entry.value().conflict.tactical, input.map, rebound.value()); !rules_bound)
@@ -1361,7 +1410,7 @@ core::Result<tt::TacticalContent> StockSpaceEntry::content(const ConflictRecord&
     if (!record.tactical.skirmish) return fail<tt::TacticalContent>("record has no resolved tactical scene");
     const auto map = impl_->maps.find(record.tactical.skirmish->map);
     if (map == impl_->maps.end()) return fail<tt::TacticalContent>("recorded map was not prepared");
-    auto tables = reachable_tables(*map->second.tables, record_roots(*map->second.tables, record), map->second.inputs.placements, true);
+    auto tables = reachable_tables(*map->second.tables, record_roots(*map->second.tables, record, impl_->story_types), map->second.inputs.placements, true);
     if (!tables) return core::Result<tt::TacticalContent>::failure(tables.error());
     auto inputs = map->second.inputs; inputs.tables = &tables.value();
     auto content = space_entry_content(record.tactical, inputs);
@@ -1417,7 +1466,7 @@ core::Result<void> StockSpaceEntry::decorate_result(const ConflictRecord& record
     if (!record.tactical.skirmish) return fail<void>("unresolved return scene");
     const auto map = impl_->maps.find(record.tactical.skirmish->map);
     if (map == impl_->maps.end()) return fail<void>("return map was not prepared");
-    auto tables = reachable_tables(*map->second.tables, record_roots(*map->second.tables, record), map->second.inputs.placements, true);
+    auto tables = reachable_tables(*map->second.tables, record_roots(*map->second.tables, record, impl_->story_types), map->second.inputs.placements, true);
     if (!tables) return core::Result<void>::failure(tables.error());
     auto returned = space_rule_return(record.tactical, tables.value(), battle.snapshot()->economy());
     if (!returned) return core::Result<void>::failure(returned.error());
@@ -1447,11 +1496,11 @@ core::Result<void> StockSpaceEntry::decorate_result(const ConflictRecord& record
     return core::Result<void>::success();
 }
 core::Result<script::foc::PreparedAiSession> StockSpaceEntry::prepare_ai(const ConflictRecord& record, GalacticParentQuery parent_query,
-    std::shared_ptr<script::foc::AiJournal> journal) const {
+    std::shared_ptr<script::foc::AiJournal> journal, const GameSession::StoryBattleHooks* story) const {
     if (!record.tactical.skirmish) return fail<script::foc::PreparedAiSession>("unresolved AI scene");
     const auto map = impl_->maps.find(record.tactical.skirmish->map);
     if (map == impl_->maps.end()) return fail<script::foc::PreparedAiSession>("AI map was not prepared");
-    auto tables = reachable_tables(*map->second.tables, record_roots(*map->second.tables, record), map->second.inputs.placements, true);
+    auto tables = reachable_tables(*map->second.tables, record_roots(*map->second.tables, record, impl_->story_types), map->second.inputs.placements, true);
     if (!tables) return core::Result<script::foc::PreparedAiSession>::failure(tables.error());
     auto inputs = map->second.inputs; inputs.tables = &tables.value();
     battle::BattleStart start; start.setup = record.tactical; start.match = record.tactical.skirmish->match;
@@ -1480,6 +1529,37 @@ core::Result<script::foc::PreparedAiSession> StockSpaceEntry::prepare_ai(const C
     setup.galactic_planets.assign(impl_->planets.begin(), impl_->planets.end());
     std::sort(setup.galactic_planets.begin(), setup.galactic_planets.end());
     configure_space_ai(setup, record);
+    if (story) { setup.story_plots = story->link; setup.wrap_engine = story->wrap; } // WST-45/55
+    // BHR-01: the map's hinted objects in record order. A hinted marker is not a battle object: the host shows it as a fixed
+    // object. A hinted map object is the battle unit of its type nearest its authored position (whole planar units, the
+    // lowest identity on a tie), each unit named once.
+    if (auto path = map_path(record.map_identity); path) {
+        if (const auto map = impl_->maps.find(path.value()); map != impl_->maps.end()) {
+            std::set<sim::EntityId> named;
+            auto next_marker = script::foc::first_marker_object;
+            for (const auto& placement : map->second.inputs.placements) {
+                if (placement.hint.empty() || placement.type.empty() || !placement.position) continue;
+                const auto type = battle::type_id(placement.type);
+                if (placement.marker && !placement.reinforcement_point) {
+                    const auto yaw = placement.orientation_degrees ? placement.orientation_degrees->z : Fixed{};
+                    setup.markers.push_back({next_marker, type, *placement.position, yaw});
+                    setup.hint_objects.push_back({type, placement.hint, next_marker++});
+                    continue;
+                }
+                const tt::UnitState* nearest = nullptr;
+                std::int64_t nearest_distance{};
+                for (const auto& unit : record.tactical.units) {
+                    if (unit.type_id != type || named.contains(unit.entity_id)) continue;
+                    const auto dx = (unit.position.x.raw() - placement.position->x.raw()) / Fixed::scale;
+                    const auto dy = (unit.position.y.raw() - placement.position->y.raw()) / Fixed::scale;
+                    const auto distance = dx * dx + dy * dy;
+                    if (!nearest || distance < nearest_distance) { nearest = &unit; nearest_distance = distance; }
+                }
+                if (nearest) { named.insert(nearest->entity_id); setup.hint_objects.push_back({type, placement.hint, nearest->entity_id}); }
+            }
+            setup.hint_objects_hosted = true;
+        }
+    }
     setup.campaign_can_retreat = [](const tt::TacticalSnapshot& snapshot, tt::PlayerId player) {
         return std::any_of(snapshot.retreat_views().begin(), snapshot.retreat_views().end(), [&](const auto& view) {
             return view.player == player && view.state.phase == tt::RetreatPhase::idle && view.refusal == tt::RetreatRefusal::none;
@@ -1503,12 +1583,20 @@ core::Result<script::foc::PreparedAiSession> StockSpaceEntry::prepare_ai(const C
     return script::foc::prepare_session(setup, modules.value());
 }
 SpaceEntryScriptServices space_entry_script_services(std::shared_ptr<const StockSpaceEntry> provider, GalacticParentQueryFactory parent_query,
-    std::shared_ptr<script::foc::AiJournal> journal) {
+    std::shared_ptr<script::foc::AiJournal> journal, StoryBattleHookProvider story) {
     struct State { GameSession::ChildConfigurator bind; };
     auto state = std::make_shared<State>();
     SpaceEntryScriptServices services;
-    services.scripts = [provider = std::move(provider), state, parent_query = std::move(parent_query), journal = std::move(journal)](const ConflictRecord& record) {
-        auto prepared = provider->prepare_ai(record, parent_query ? parent_query(record) : GalacticParentQuery{}, journal);
+    services.scripts = [provider = std::move(provider), state, parent_query = std::move(parent_query), journal = std::move(journal),
+        story = std::move(story)](const ConflictRecord& record) {
+        std::optional<GameSession::StoryBattleHooks> hooks;
+        if (story) {
+            auto asked = story(record);
+            if (!asked) return core::Result<script::authoritative::ScriptScheduler>::failure(asked.error());
+            hooks = std::move(asked).value();
+        }
+        auto prepared = provider->prepare_ai(record, parent_query ? parent_query(record) : GalacticParentQuery{}, journal,
+            hooks ? &*hooks : nullptr);
         if (!prepared) return core::Result<script::authoritative::ScriptScheduler>::failure(prepared.error());
         state->bind = std::move(prepared.value().bind);
         return core::Result<script::authoritative::ScriptScheduler>::success(std::move(prepared.value().scripts));

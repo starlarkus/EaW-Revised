@@ -115,7 +115,7 @@ public:
         scripts_ = &scripts;
         host_->world = &world;
         host_->snapshot = world.snapshot();
-        host_->view = build_view(world, *host_->snapshot);
+        host_->view = build_view(world, *host_->snapshot, nullptr, host_->markers);
         const sim::InlineExecutor executor;
         // A root chunk may create threads before Base_Definitions/Object are
         // delivered. Fresh attachments still initialize at the first barrier.
@@ -207,7 +207,7 @@ public:
     }
 
     core::Result<void> initialize_fresh(const tactical::TacticalSession& world, ScriptScheduler& scripts) override {
-        host_->view = build_view(world, *world.snapshot());
+        host_->view = build_view(world, *world.snapshot(), nullptr, host_->markers);
         host_->world = &world;
         host_->snapshot = world.snapshot();
         std::uint64_t sequence = 0;
@@ -273,7 +273,7 @@ public:
             || has_scoring != unsigned(bool(host_->setup.scoring)) || has_goals != unsigned(bool(goals_))
             || (!has_scoring && !scoring.empty()) || (!has_goals && !native.empty())) return refuse();
         host_->world = &world; host_->snapshot = world.snapshot();
-        host_->view = build_view(world, *host_->snapshot);
+        host_->view = build_view(world, *host_->snapshot, nullptr, host_->markers);
         if (goals_) {
             const std::vector<std::uint8_t> state(native.begin(), native.end());
             if (auto restored = goals_->restore_tactical_native(state, content, scripts); !restored) return restored;
@@ -346,7 +346,7 @@ public:
         executor_ = &executor;
         host_->view = [&] {
             core::tick_profile::Scope scope("serial.ai.view");
-            return build_view(world, *tick.snapshot, &executor);
+            return build_view(world, *tick.snapshot, &executor, host_->markers);
         }();
         host_->world = &world;
         host_->snapshot = tick.snapshot;
@@ -705,6 +705,19 @@ core::Result<PreparedAiSession> prepare_session(
     using SessionResult = core::Result<PreparedAiSession>;
     auto host = std::make_shared<Host>();
     host->setup = setup;
+    host->story_plots = setup.story_plots; // WST-56: Get_Story_Plot and Story_Event reach the battle's own plot
+    if (!setup.markers.empty()) { // BHR-01: the hinted map markers, as fixed view rows
+        auto rows = std::make_shared<std::vector<ViewUnit>>();
+        for (const auto& marker : setup.markers) {
+            ViewUnit row;
+            row.id = marker.entity; row.type = marker.type; row.position = marker.position;
+            if (auto rotation = tactical::yaw_rotation(marker.yaw_degrees)) row.rotation = rotation.value();
+            row.visible_to = ~std::uint64_t{};
+            rows->push_back(std::move(row));
+        }
+        std::sort(rows->begin(), rows->end(), [](const ViewUnit& left, const ViewUnit& right) { return left.id < right.id; });
+        host->markers = std::move(rows);
+    }
     auto load_notes = object_script_load_notes(setup, modules);
     for (const auto& note : load_notes) host->omitted_object_scripts.insert(*note.logical_path);
     host->ai_world = std::make_shared<ai::TacticalWorld>(*host);
@@ -830,7 +843,7 @@ core::Result<PreparedAiSession> prepare_session(
             std::sort(omitted_types.begin(), omitted_types.end());
             if (auto admitted = session.omit_object_script_decisions(omitted_types); !admitted) return admitted;
         }
-        for (const std::string_view verb : {verb_move, verb_face, verb_suspend_locomotor, verb_attack, verb_attack_move, verb_guard, verb_ability, verb_special_fire, verb_tactical_superweapon, verb_buy, verb_pad_build, verb_reinforce, verb_credit_grant, verb_reservation_debit, verb_reveal_all, verb_make_invulnerable, verb_take_damage, verb_teleport_and_face, verb_prevent_ai_usage, verb_prevent_all_fire, verb_change_owner, verb_create_object, verb_despawn, verb_teleport_position, verb_hide, verb_hyperspace_in, verb_selectable, verb_cancel_hyperspace}) {
+        for (const std::string_view verb : {verb_move, verb_face, verb_suspend_locomotor, verb_attack, verb_attack_move, verb_guard, verb_ability, verb_special_fire, verb_tactical_superweapon, verb_buy, verb_pad_build, verb_reinforce, verb_credit_grant, verb_reservation_debit, verb_reveal_all, verb_make_invulnerable, verb_take_damage, verb_teleport_and_face, verb_prevent_ai_usage, verb_prevent_all_fire, verb_change_owner, verb_create_object, verb_despawn, verb_teleport_position, verb_hide, verb_hyperspace_in, verb_selectable, verb_cancel_hyperspace, verb_cannot_be_killed}) {
             if (auto added = session.register_verb(verb, translate_order); !added) return added;
         }
         if (auto added = session.register_presentation_verb(verb_letter_box); !added) return added;
@@ -857,7 +870,13 @@ core::Result<PreparedAiSession> prepare_session(
         const auto world_content = session.record().setup.content_identity;
         const auto combined = closure + core::sha256_hex(world_content);
         const auto identity = core::sha256_hex(std::span(reinterpret_cast<const std::uint8_t*>(combined.data()), combined.size()));
-        return session.set_engine(std::make_shared<FreestoreEngine>(host, goals, identity, notes));
+        std::shared_ptr<authoritative::ScriptEngine> engine = std::make_shared<FreestoreEngine>(host, goals, identity, notes);
+        if (host->setup.wrap_engine) {
+            auto wrapped = host->setup.wrap_engine(session, std::move(engine));
+            if (!wrapped) return core::Result<void>::failure(wrapped.error());
+            engine = std::move(wrapped).value();
+        }
+        return session.set_engine(std::move(engine));
     };
     return SessionResult::success({std::move(scripts).value(), std::move(bind), std::move(load_notes), closure});
 }

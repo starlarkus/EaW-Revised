@@ -73,6 +73,7 @@ struct ViewUnit {
     bool can_move{}; // completed SPACE formation eligibility, including active movement locks
     sim::EntityId script_object_id{}; // SSU-05: hidden object's physical allocation, separate from its Lua reference
     std::optional<TswView> tsw; // TSW-02: only on an object whose type has the tactical super weapon behaviour
+    sim::EntityId carrier{}; // a carried passenger's transport (WorldView::passengers); zero for every other row
 };
 
 struct ViewPlayer {
@@ -91,6 +92,12 @@ struct WorldView {
     // The script references of units a direct creation made, ascending, with the unit's physical ID. Rebuilt with the
     // completed view: a creation lands in the ordered commit, not before.
     std::vector<std::pair<std::uint64_t, sim::EntityId>> script_references;
+    // BHR-01: the map's hinted markers (trigger zones, entry positions). They are not battle objects: fixed, ownerless
+    // rows above every battle identity (first_marker_object), so Find_Hint, positions and proximity events can use them.
+    std::shared_ptr<const std::vector<ViewUnit>> markers;
+    // The passengers the battle's transports carry (a hero company's member, its company), ascending ID. They ride with their
+    // transport: its position, owner and visibility, and it is their parent object. They are not battle objects either.
+    std::vector<ViewUnit> passengers;
 
     [[nodiscard]] const ViewUnit* find(sim::EntityId id) const {
         const auto found = std::lower_bound(units.begin(), units.end(), id,
@@ -98,7 +105,15 @@ struct WorldView {
         if (found != units.end() && found->id == id) return &*found;
         const auto reference = std::lower_bound(script_references.begin(), script_references.end(), id,
             [](const auto& row, sim::EntityId key) { return row.first < key; });
-        if (reference == script_references.end() || reference->first != id) return nullptr;
+        if (reference == script_references.end() || reference->first != id) {
+            const auto passenger = std::lower_bound(passengers.begin(), passengers.end(), id,
+                [](const ViewUnit& unit, sim::EntityId key) { return unit.id < key; });
+            if (passenger != passengers.end() && passenger->id == id) return &*passenger;
+            if (!markers) return nullptr;
+            const auto marker = std::lower_bound(markers->begin(), markers->end(), id,
+                [](const ViewUnit& unit, sim::EntityId key) { return unit.id < key; });
+            return marker != markers->end() && marker->id == id ? &*marker : nullptr;
+        }
         const auto physical = std::lower_bound(units.begin(), units.end(), reference->second,
             [](const ViewUnit& unit, sim::EntityId key) { return unit.id < key; });
         return physical != units.end() && physical->id == reference->second ? &*physical : nullptr;

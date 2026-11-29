@@ -128,6 +128,8 @@ struct Host {
     // WST-56: the loaded plots and the sink for Lua plot requests; null where no plot engine is hosted. Set by the
     // campaign before the first service and then only read.
     std::shared_ptr<const StoryPlotLink> story_plots;
+    // BHR-01: the hinted map markers as view rows (AiSetup::markers); null when the battle has none.
+    std::shared_ptr<const std::vector<ViewUnit>> markers;
     // The galactic planets by upper-cased authored name (the lowest ID of a repeated name), for FindPlanet in the galactic
     // AI hosts. Null in a battle, which answers FindPlanet from its own objects. Set by the campaign before the first
     // service and then only read.

@@ -69,16 +69,24 @@ core::Result<std::uint64_t> stage_script_creation(const HostPtr& host, BindingCo
     if (!layout || layout->members == 0 || layout->members > tactical::script_reference_member_limit
         || layout->teams.size() > tactical::script_reference_member_limit - layout->members)
         return refuse(verb + ": creation has an invalid or oversized squadron layout");
-    const auto player = static_cast<tactical::PlayerId>(owner->id);
-    const auto issuer = host->players.find(player);
-    if (issuer == host->players.end() || issuer->second->neutral)
-        return refuse(verb + ": no commandable creation owner");
-    // The ordered commit needs the owner's economy account (a defeated or account-less seat has none); a missing one
-    // would abort the tick after the wrapper is returned, so it is a Lua error here.
+    // The ordered commit is issued by a player with an economy account (a defeated or account-less seat has none; a
+    // missing one would abort the tick after the wrapper is returned): the owner itself, or for a unit owned by a player
+    // without one (a neutral or background player of a story battle) the first commandable player that has one.
     const auto ledgers = host->world->ledgers();
-    if (!host->world->economy().player(player)
-        || std::none_of(ledgers.begin(), ledgers.end(), [player](const tactical::PlayerEconomy& account) { return account.player == player; }))
-        return refuse(verb + ": the creation owner has no economy account");
+    const auto accountable = [&](tactical::PlayerId id) {
+        const auto found = host->players.find(id);
+        return found != host->players.end() && !found->second->neutral && host->world->economy().player(id)
+            && std::any_of(ledgers.begin(), ledgers.end(), [id](const tactical::PlayerEconomy& account) { return account.player == id; });
+    };
+    auto player = static_cast<tactical::PlayerId>(owner->id);
+    if (!accountable(player)) {
+        if (upgrade) return refuse(verb + ": the creation owner has no economy account");
+        const auto players = host->world->players();
+        const auto issuer = std::find_if(players.begin(), players.end(),
+            [&](const tactical::Player& entry) { return entry.commandable() && accountable(entry.player_id); });
+        if (issuer == players.end()) return refuse(verb + ": no commandable creation owner");
+        player = issuer->player_id;
+    }
     // Project reference namespace: bounded, injective (instance, command sequence), retained in replay/state.
     constexpr unsigned sequence_bits = 20;
     constexpr unsigned low_bits = sequence_bits + tactical::script_reference_member_bits;

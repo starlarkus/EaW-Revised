@@ -154,6 +154,7 @@ struct Placement final {
     std::optional<SourceVec3> orientation_degrees; // roll X, pitch Y, yaw Z
     OrientationStatus orientation_status{OrientationStatus::absent};
     std::vector<RawField> fields;
+    std::optional<std::string> hint; // BHR-01: the editor hint, chunk 1154, chunk 0, micro chunk 1 (docs/asset-formats.md)
 };
 
 // Typed map notice categories.  Every MapNotice is mirrored as a generic

@@ -88,7 +88,7 @@ OWNER_EXCLUSIONS = {
     },
     "eawr::campaign::GameSession::Impl": {
         "serialized separately by world, script, child and return owner codecs": "galaxy scripts child staged return_state live_hero_returns native_ai story_engine story_goals",
-        "runtime callbacks rebound by the caller": "auto_progress auto_resolver auto_state_reader auto_state_writer auto_withdraw child_tech conflict_gate control_observer corruption_mission_readiness corruption_mission_service hasher hash_policy hero_placement hero_resolver hero_structures layers outcome_services pending_alert story_handler story_rewards ai_control_switch technology_handler vote_progress",
+        "runtime callbacks rebound by the caller": "auto_progress auto_resolver auto_state_reader auto_state_writer auto_withdraw child_tech conflict_gate control_observer corruption_mission_readiness corruption_mission_service hasher hash_policy hero_placement hero_resolver hero_structures layers outcome_services pending_alert story_battle_service story_handler story_rewards ai_control_switch technology_handler vote_progress",
         "immutable content lookup tables rebound on load": "story_config story_factions story_heroes story_market_items story_missions story_planets story_scripts story_types",
         "transient story-script failure set: filled by a tick's story service with the plots whose script had a thread fail, consumed and cleared by that tick's control-lock release, never saved": "failed_story_plots",
         "transient outcome and publication history": "latest_auto_outcome latest_context latest_result outcome_history outcome_record_index entry_notes entry_infos entry_fallback story_notes story_notices story_reported story_locks story_triggers story_presentation gui_click_tick gui_clicks_this_tick",
@@ -99,6 +99,8 @@ OWNER_EXCLUSIONS = {
         "unhealthy or reconstruction-only state cannot reach a save barrier": "failure reconstructing_native_notices restoring_child",
         "the running step's executor, set only inside a step (#683)": "executor",
         "battle notices queued for the AI side; the service step drains them, so the inbox is empty at every save barrier": "battle_inbox",
+        "WST-50/114: the pending story battle and the skipped battle-end screen, saved in the story tails of the game owner (after the speech queue)": "pending_battle_end pending_story_battle",
+        "the story battle child's plot runtime, rebuilt with the child (fresh or restored); its state is saved by the child's script engine": "child_story",
     },
     "eawr::campaign::GameSession::Impl::TimelinePublication": {
         "process-local publication slots rebuilt from saved timelines": "child_slot historical_slot",

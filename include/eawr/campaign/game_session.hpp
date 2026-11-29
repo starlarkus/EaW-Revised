@@ -39,7 +39,13 @@
 // The game session (ADR-012, ADR-014; docs/galactic-architecture.md section 3): the one component
 // that knows both simulation layers. It owns the galaxy and its optional scripted child battle;
 // one session tick runs exactly one layer (WGT-01).
+namespace eawr::script::foc { struct StoryPlotLink; }
+
 namespace eawr::campaign {
+
+// WST-55: the battle presentation verb of a story battle's text, speech and objective rewards (GameTick::battle_presentation):
+// the reward type, then its fourteen parameters as text. It never reaches the world; the viewer shows it.
+inline constexpr std::string_view verb_story_presentation = "foc.story_presentation";
 
 enum class SessionMode : std::uint8_t {
     galaxy = 1, // the galaxy ran this tick
@@ -449,6 +455,29 @@ public:
         sim::galactic::PlayerId invader, sim::galactic::PlayerId defender)>;
     void set_corruption_mission_readiness(CorruptionMissionReadiness);
     [[nodiscard]] core::Result<void> finish_corruption_mission(std::uint64_t, sim::galactic::CorruptionMissionState);
+    // WST-44/50: the space story battle a LINK_TACTICAL queues: the planet, the attacker and defender, the map and the
+    // mission plot, and its options (StoryBattleOptions). The service builds the conflict through the space entry.
+    struct StoryBattleRequest {
+        sim::galactic::PlanetId planet{};
+        sim::galactic::PlayerId invader{}, defender{};
+        std::string map, plot;
+        std::vector<std::uint8_t> options;
+        friend bool operator==(const StoryBattleRequest&, const StoryBattleRequest&) = default;
+    };
+    using StoryBattleService = std::function<core::Result<std::optional<RecordedAdmission>>(
+        const sim::galactic::GalacticSnapshot&, const StoryBattleRequest&, sim::EntityId)>;
+    void set_story_battle_service(StoryBattleService);
+    // WST-45/55: what a story battle's child needs to run its mission plot: the plot link for Get_Story_Plot and the hook that
+    // wraps the battle host's engine. None for a battle the session runs no plot for (no story, a multiplayer game, a plot
+    // that is not loaded). Called when the child is made, fresh or restored.
+    struct StoryBattleHooks {
+        std::shared_ptr<const script::foc::StoryPlotLink> link;
+        std::function<core::Result<std::shared_ptr<script::authoritative::ScriptEngine>>(script::authoritative::ScriptedTacticalSession&,
+            std::shared_ptr<script::authoritative::ScriptEngine>)> wrap;
+    };
+    [[nodiscard]] core::Result<std::optional<StoryBattleHooks>> story_battle_hooks(const ConflictRecord&);
+    // The same, bound to the session's heap state (safe to keep in a service the session owns).
+    [[nodiscard]] std::function<core::Result<std::optional<StoryBattleHooks>>(const ConflictRecord&)> story_battle_hook_provider();
     // WGCH-67/140: trusted shared ruins request (native effect 17); false means nothing was applied.
     [[nodiscard]] core::Result<bool> request_planet_ruins(sim::galactic::PlanetId, bool destroy = true);
     [[nodiscard]] core::Result<void> queue_conflict(ConflictRecord record, Arbitration arbitration);

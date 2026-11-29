@@ -160,8 +160,9 @@ public:
     [[nodiscard]] core::Result<sim::tactical::TacticalContent> content(const ConflictRecord&) const;
     [[nodiscard]] core::Result<void> decorate_result(const ConflictRecord&,
         const sim::tactical::TacticalSession&, BattleResult&) const;
+    // `story`: the plot hooks of a story battle (GameSession::story_battle_hooks); none for every other battle.
     [[nodiscard]] core::Result<script::foc::PreparedAiSession> prepare_ai(const ConflictRecord&, GalacticParentQuery = {},
-        std::shared_ptr<script::foc::AiJournal> journal = {}) const;
+        std::shared_ptr<script::foc::AiJournal> journal = {}, const GameSession::StoryBattleHooks* story = nullptr) const;
     [[nodiscard]] core::Result<void> bind_game(GameSession&) const;
     // WGCH-126 / WGP-168 (#7357): the queued space battle of an accepted solo space corruption mission, on the choice's
     // own map with that map's placed units. The actor's owner invades, the planet's owner defends, no galactic force
@@ -236,7 +237,9 @@ struct SpaceEntryScriptServices {
 };
 // Keep this pair together for a live child and its restored scripts: both closures
 // refer to the same prepared host. Recreating the pair never re-runs placement.
+// `story` asks the session for a story battle's plot hooks when the child is made (fresh or restored).
+using StoryBattleHookProvider = std::function<core::Result<std::optional<GameSession::StoryBattleHooks>>(const ConflictRecord&)>;
 [[nodiscard]] SpaceEntryScriptServices space_entry_script_services(std::shared_ptr<const StockSpaceEntry>, GalacticParentQueryFactory = {},
-    std::shared_ptr<script::foc::AiJournal> journal = {});
+    std::shared_ptr<script::foc::AiJournal> journal = {}, StoryBattleHookProvider story = {});
 
 } // namespace eawr::campaign

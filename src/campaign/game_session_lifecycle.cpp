@@ -934,6 +934,9 @@ core::Result<void> GameSession::reconcile_child_return(StepContext& tick_context
     if (auto noticed = impl.battle_notice(GalacticAiBattleKind::returned, context, &*out.result); !noticed) {
         impl.failure = noticed.error(); return core::Result<void>::failure(*impl.failure);
     }
+    if (auto finished = impl.finish_story_battle(context, *out.result); !finished) {
+        impl.failure = finished.error(); return core::Result<void>::failure(*impl.failure);
+    }
     impl.latest_result = *out.result; impl.latest_context = context;
     if (!context.corruption_mission) impl.return_state.structure_markers = context.structure_markers;
     impl.last_battle = std::move(replay);
@@ -993,6 +996,15 @@ core::Result<void> GameSession::step_galaxy(StepContext& tick_context, const sim
             for (const auto& entry : impl.queued_admissions) {
                 auto reserved = impl.world().reserve_conflict_entities(*entry.conflict.tactical.first_free_entity_id);
                 if (!reserved) return reserved;
+                // WST-50: a linked story battle takes the place of an ordinary battle at its planet that nothing has entered
+                // yet (the original's single pending battle is already taken by the story's), live and in a replay alike.
+                if (!entry.conflict.linked_mission_options.empty()) {
+                    const auto superseded = [&](const RecordedAdmission& other) {
+                        return other.conflict.planet == entry.conflict.planet && other.conflict.linked_mission_options.empty();
+                    };
+                    if (impl.admission && !impl.conflict_pause && superseded(*impl.admission)) impl.admission.reset();
+                    std::erase_if(impl.waiting_admissions, superseded);
+                }
                 impl.admissions.push_back(entry); impl.waiting_admissions.push_back(entry);
                 for (const auto& force : entry.conflict.forces)
                     out.conflict_events.push_back({impl.tick, galactic::GalacticEventKind::combat_imminent, {},
@@ -1011,6 +1023,26 @@ core::Result<void> GameSession::step_galaxy(StepContext& tick_context, const sim
         }
         impl.replay_admissions.erase(replay_entries.first, replay_entries.second);
         if (auto committed = commit_admissions(); !committed) { impl.failure = committed.error(); return core::Result<void>::failure(*impl.failure); }
+        // WST-50: the story battle a LINK_TACTICAL asked for in the previous step is built and queued here, where every other
+        // admission is, so a replay (which queues the recorded battle on this tick) reserves the same identities.
+        if (impl.pending_story_battle && !impl.staged && !impl.child) {
+            const auto request = std::move(*impl.pending_story_battle);
+            impl.pending_story_battle.reset();
+            auto built = impl.story_battle_service ? impl.story_battle_service(*tail_snapshot, request, impl.world().next_entity_id())
+                : core::Result<std::optional<RecordedAdmission>>::success(std::nullopt);
+            if (!built) { impl.failure = built.error(); return core::Result<void>::failure(*impl.failure); }
+            if (built.value()) {
+                auto queued = queue_conflict(std::move(built.value()->conflict), built.value()->arbitration);
+                if (queued) queued = commit_admissions();
+                if (!queued) {
+                    auto text = "the story battle could not be queued: " + queued.error().message;
+                    if (impl.story_reported.insert(text).second) impl.story_notes.push_back(std::move(text));
+                }
+            } else {
+                auto text = std::string("the story battle's map or forces cannot be prepared; the battle is not fought");
+                if (impl.story_reported.insert(text).second) impl.story_notes.push_back(std::move(text));
+            }
+        }
         if (impl.world().replaying_native_effects()) {
             if (auto replayed = impl.world().replay_native_invasion_service(); !replayed) return replayed;
         } else if (impl.layer(BattleLayer::land).services.native_admission && !impl.admission && !impl.staged && impl.waiting_admissions.empty()) {
@@ -1667,12 +1699,16 @@ core::Result<std::vector<std::uint8_t>> GameSession::save_checkpoint_state(galac
         // TRIGGER_AI flags follow it in a second tail; the edit list is then written even when empty.
         // Event counters (WST-32/34/35) follow the flags the same way: the tail grows only for a game that is counting.
         // The speech queue (WST-110) comes last, once a story line was queued or killed.
-        const bool speaking = story && story->speech != galactic::story::SpeechQueue{};
+        // WST-50/114: a story battle asked for and not yet queued, and a skipped battle-end screen not yet closed, follow the
+        // speech queue once either is pending.
+        const bool battle = story && (impl_->pending_story_battle.has_value() || impl_->pending_battle_end);
+        const bool speaking = story && (story->speech != galactic::story::SpeechQueue{} || battle);
         const bool counting = story && (!story->counters.empty() || speaking);
         if (story && (!story->edits.empty() || !story->ai_flags.empty() || counting)) out(story->edits);
         if (story && (!story->ai_flags.empty() || counting)) out(story->ai_flags);
         if (counting) out(story->counters);
         if (speaking) out(story->speech);
+        if (battle) out(impl_->pending_story_battle, impl_->pending_battle_end);
         return core::Result<std::vector<std::uint8_t>>::success(std::move(out.bytes));
     } catch (const Invalid& error) { return fail<std::vector<std::uint8_t>>(error.what()); }
 }
@@ -1734,6 +1770,7 @@ core::Result<void> GameSession::load_checkpoint_state(std::span<const std::uint8
         if (story && in.remaining()) in(story->ai_flags); // and the optional TRIGGER_AI flag tail
         if (story && in.remaining()) in(story->counters); // and the optional event-counter tail
         if (story && in.remaining()) in(story->speech); // and the optional speech-queue tail (WST-110)
+        if (story && in.remaining()) in(impl_->pending_story_battle, impl_->pending_battle_end); // WST-50, WST-114
         if (story) if (auto restored = impl_->story_engine->restore(std::move(*story)); !restored) return restored;
         if (in.remaining() || impl_->tick > galactic::galactic_max_ticks || impl_->world().completed_tick() > impl_->tick
             || (!child && impl_->world().completed_tick() != impl_->tick)

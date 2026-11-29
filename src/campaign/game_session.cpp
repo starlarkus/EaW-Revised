@@ -1,4 +1,5 @@
 #include "game_session_impl.hpp"
+#include "story_battle.hpp"
 #include "game_session_diagnostic.hpp"
 #include "eawr/core/sha256.hpp"
 #include "eawr/script/foc/galactic_ai_state.hpp"
@@ -252,6 +253,7 @@ core::Result<void> GameSession::Impl::apply_story_rewards(const unsigned depth) 
                     if (!skipped) { finish_locks(); return core::Result<void>::failure(skipped.error()); }
                     declined = !skipped.value();
                 }
+                else if (record.reward_type == "LINK_TACTICAL") declined = !request_story_battle(record, replaying); // WST-50
                 else if (replaying) record.outcome = "replayed from the native journal";
                 else if (record.reward_type == "LOAD_CAMPAIGN") declined = !campaign_switch_request(record); // WST-95: the host acts on it
                 else if (record.reward_type == "SCREEN_TEXT") declined = !story_text_request(record); // WST-48: the HUD shows the line
@@ -511,7 +513,99 @@ core::Result<void> GameSession::Impl::play_story_mission_won(const std::string& 
         note("story mission " + file + " has no loaded plot; it is played as won without the flags it would set");
     }
     note("land story missions are played as won by their attacker until land battles exist (WST-116)");
-    return story_notice({std::nullopt, st::TextNotice{st::Text::generic, "battle_end_closed", std::nullopt}});
+    pending_battle_end = true; // WST-114: the skipped screen closes at the next story service
+    return core::Result<void>::success();
+}
+
+// WST-50: a LINK_TACTICAL to a space mission (1 planet, 2 SPACE, 3 attacker, 4 map, 5 defender, 6 pathfinder type, 7 plot, 8
+// persistence, 9 cinematic mode, 10 fade, 11 letterbox, 12 resolution, 13 pending dialog, 14 user pathfinder) asks for one
+// story battle, which the conflict tail of the next step queues (one at a time, like the original's single pending battle). A
+// replay queues the recorded battle instead. Only a solo game hosts story battles.
+bool GameSession::Impl::request_story_battle(galactic::story::Triggered& record, bool replaying) {
+    namespace st = galactic::story;
+    if (replaying) { record.outcome = "applied: the recorded story battle replays"; return true; }
+    const auto refuse = [&](std::string why) { record.outcome = "refused: " + std::move(why); return false; };
+    if (world().multiplayer()) return refuse("a multiplayer game hosts no story battles");
+    if (!story_battle_service) return refuse("no story battle service is bound");
+    if (pending_story_battle) return refuse("a story battle is already pending");
+    const auto planet = story_config.planets.find(st::upper(trimmed_token(record, 0)));
+    const auto invader = story_config.factions.find(st::upper(trimmed_token(record, 2)));
+    const auto defender = story_config.factions.find(st::upper(trimmed_token(record, 4)));
+    if (planet == story_config.planets.end()) return refuse("planet " + trimmed_token(record, 0) + " is not in the galaxy");
+    if (invader == story_config.factions.end() || defender == story_config.factions.end() || invader->second == defender->second)
+        return refuse("the attacker and defender must be two factions of this game");
+    if (trimmed_token(record, 3).empty()) return refuse("LINK_TACTICAL names no map");
+    const auto flag = [&](std::size_t slot, std::uint8_t absent) -> std::uint8_t {
+        const auto text = trimmed_token(record, slot);
+        if (text.empty()) return absent;
+        try { return static_cast<std::uint8_t>(std::stoll(text) != 0 ? 1 : 0); } catch (...) { return absent; }
+    };
+    std::uint8_t cinematic = 1;
+    if (const auto text = trimmed_token(record, 8); text == "0") cinematic = 0; else if (text == "2") cinematic = 2;
+    const auto resolution_text = st::upper(trimmed_token(record, 11));
+    const std::uint8_t resolution = resolution_text == "RETREAT_PLAYER" ? 1 : resolution_text == "RETREAT_AI" ? 2 : 0;
+    StoryBattleRequest request;
+    request.planet = planet->second; request.invader = invader->second; request.defender = defender->second;
+    request.map = trimmed_token(record, 3); request.plot = trimmed_token(record, 6);
+    request.options = {1, flag(7, 0), cinematic, flag(9, 0), flag(10, 0), resolution, flag(12, 1), flag(13, 1)};
+    pending_story_battle = std::move(request);
+    record.outcome = "applied: the story battle at " + trimmed_token(record, 0) + " is queued";
+    return true;
+}
+
+// WST-45/55: the plot of a story battle's child, made when the child is made (fresh or restored).
+core::Result<std::optional<GameSession::StoryBattleHooks>> GameSession::story_battle_hooks(const ConflictRecord& record) {
+    return impl_->story_battle_hooks(record);
+}
+std::function<core::Result<std::optional<GameSession::StoryBattleHooks>>(const ConflictRecord&)> GameSession::story_battle_hook_provider() {
+    return [impl = impl_.get()](const ConflictRecord& record) { return impl->story_battle_hooks(record); }; // the session's heap state
+}
+core::Result<std::optional<GameSession::StoryBattleHooks>> GameSession::Impl::story_battle_hooks(const ConflictRecord& record) {
+    using R = core::Result<std::optional<StoryBattleHooks>>;
+    auto& impl = *this;
+    impl.child_story.reset();
+    if (record.story_plot.empty() || !record.tactical.story || !impl.story_engine || impl.world().multiplayer()) return R::success(std::nullopt);
+    const auto plots = impl.story_missions.find(galactic::story::upper(record.story_plot));
+    if (plots == impl.story_missions.end() || plots->second.empty()) {
+        auto text = "story battle plot " + record.story_plot + " is not loaded; the battle runs without it";
+        if (impl.story_reported.insert(text).second) impl.story_notes.push_back(std::move(text));
+        return R::success(std::nullopt);
+    }
+    StoryBattleRuntime::Spec spec;
+    spec.plot = record.story_plot; spec.subplots = plots->second; spec.config = impl.story_config;
+    spec.flags = impl.story_engine->state().flags;
+    for (const auto& seat : impl.world().snapshot()->seats())
+        if (seat.kind == galactic::SeatKind::human && seat.active) { spec.owner = seat.player; break; }
+    if (!spec.owner) return R::success(std::nullopt);
+    auto runtime = StoryBattleRuntime::create(std::move(spec));
+    if (!runtime) return R::failure(runtime.error());
+    impl.child_story = runtime.value();
+    StoryBattleHooks hooks;
+    hooks.link = runtime.value()->link();
+    hooks.wrap = [owned = runtime.value()](script::authoritative::ScriptedTacticalSession& session,
+        std::shared_ptr<script::authoritative::ScriptEngine> inner) { return owned->wrap(session, std::move(inner)); };
+    return R::success(std::move(hooks));
+}
+
+// WST-51/62/114: when a story battle ends its plot hands its flags back to the one flag table; a mission the local player
+// did not win tells the parent's plots STORY_MISSION_LOST; a linked battle, whose battle-end screen is skipped (WST-50),
+// sends battle_end_closed.
+core::Result<void> GameSession::Impl::finish_story_battle(const ConflictRecord& context, const BattleResult& result) {
+    namespace st = galactic::story;
+    auto runtime = std::exchange(child_story, nullptr);
+    if (!runtime || !story_engine) return core::Result<void>::success();
+    for (auto& text : runtime->take_notes()) if (story_reported.insert(text).second) story_notes.push_back(std::move(text));
+    for (const auto& [name, value] : runtime->engine().state().flags)
+        if (story_engine->flag(name) != std::optional<std::int64_t>(value)) story_engine->set_flag(name, value);
+    galactic::PlayerId local{};
+    for (const auto& seat : world().snapshot()->seats())
+        if (seat.kind == galactic::SeatKind::human && seat.active) { local = seat.player; break; }
+    if (result.winner != local) {
+        st::BattleNotice lost; lost.kind = st::Battle::mission_lost; lost.plot = runtime->plot();
+        if (auto told = story_notice({std::nullopt, lost}); !told) return told;
+    }
+    if (!context.linked_mission_options.empty()) pending_battle_end = true; // WST-114: at the next story service
+    return core::Result<void>::success();
 }
 
 // WST-44, WST-116: a LINK_TACTICAL to a land mission.
@@ -641,6 +735,10 @@ core::Result<void> GameSession::Impl::service_story() {
         auto time = sim::math::Fixed::from_ratio(static_cast<std::int64_t>(clock.galactic_frame), galactic::galactic_frames_per_second);
         if (!time) return core::Result<void>::failure(time.error());
         if (auto served = story_engine->service(time.value(), clock.pause_depth != 0); !served) return served;
+        // WST-114: a battle-end screen that was skipped (a linked battle, a mission played as won) closes now, after the flag
+        // poll, so the events that wait for both the mission's flag and the screen can follow.
+        if (std::exchange(pending_battle_end, false))
+            if (auto told = story_notice({std::nullopt, galactic::story::TextNotice{galactic::story::Text::generic, "battle_end_closed", std::nullopt}}); !told) return told;
         if (auto applied = apply_story_rewards(); !applied) return applied;
         release_ended_story_locks();
         return core::Result<void>::success();
@@ -1755,6 +1853,7 @@ core::Result<void> GameSession::set_ability_lifecycle(sim::EntityId actor, bool 
     return impl_->world().set_ability_lifecycle(actor, enabled, cancelled, kind);
 }
 void GameSession::set_corruption_mission_service(CorruptionMissionService service) { impl_->corruption_mission_service = std::move(service); }
+void GameSession::set_story_battle_service(StoryBattleService service) { impl_->story_battle_service = std::move(service); }
 void GameSession::set_corruption_mission_readiness(CorruptionMissionReadiness readiness) {
     impl_->corruption_mission_readiness = std::move(readiness);
 }
