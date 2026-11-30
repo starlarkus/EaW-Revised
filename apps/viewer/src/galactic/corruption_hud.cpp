@@ -120,7 +120,10 @@ bool GalacticMode::State::build_corruption_hud() {
             button->set_name(String::utf8(anchor.name.c_str()));
             if (!close) { button->set_order_icon({},false); button->set_icon_fit(presentation::ui::IconFitMode::contain); }
             button->set_texture_normal(command_texture(first(*component,data::ui::Field::icon_texture_name)));
-            button->set_texture_hover(command_texture(first(*component,data::ui::Field::mouse_over_texture_name)));
+            // WGCH-218: a choice's mouse-over art is added over its icon (the art has no alpha), lightening it.
+            if (choice) button->set_special_overlays(command_texture(first(*component,data::ui::Field::mouse_over_texture_name)),
+                {}, {}, false, true);
+            else button->set_texture_hover(command_texture(first(*component,data::ui::Field::mouse_over_texture_name)));
             button->set_texture_pressed(command_texture(first(*component,data::ui::Field::selected_texture_name)));
             button->set_texture_disabled(command_texture(first(*component,data::ui::Field::disabled_texture_name)));
             corruption_menu.panel->add_child(button);
@@ -142,6 +145,7 @@ bool GalacticMode::State::build_corruption_hud() {
         const auto face = hud_fonts->resolve({std::string(component->text(data::ui::Field::font_name)),
             component->integer(data::ui::Field::font_point_size).value_or(0)},"english");
         label->add_theme_font_override("font",hud_fonts->font(face));
+        corruption_menu.label_faces.insert_or_assign(anchor.name, face);
         const auto tint = component->color(data::ui::Field::text_color)
             .value_or(component->color(data::ui::Field::color).value_or(data::ui::Rgba8{255,255,255,255}));
         label->add_theme_color_override("font_color",Color(tint.r/255.0F,tint.g/255.0F,tint.b/255.0F,tint.a/255.0F));
@@ -261,8 +265,9 @@ void GalacticMode::State::update_corruption_hud() {
             const auto size = component->vec2(data::ui::Field::size).value_or(data::ui::Vec2{});
             if (size.y > 0) label->set_size(Vector2(size.y * static_cast<float>(placement.scale), 0));
         }
+        // Text_Offset is in the shell's units, y up.
         const auto offset = component->vec2(data::ui::Field::text_offset).value_or(data::ui::Vec2{});
-        label->set_position(label->get_position()+Vector2(offset.x,offset.y)*static_cast<float>(placement.scale));
+        label->set_position(label->get_position()+Vector2(offset.x,-offset.y)*static_cast<float>(placement.scale));
         // WGCH-215: a requirement count starts at its component's bone plus the text offset (left-justified), centred on the
         // bone's height, which puts it beside the previous slot's icon.
         if (name.starts_with("corrupt_icon_")) if (const auto* anchor = state.anchors.find(name); anchor && anchor->origin) {
@@ -271,8 +276,25 @@ void GalacticMode::State::update_corruption_hud() {
             label->set_position(Vector2(static_cast<float>(point.x) + offset.x * static_cast<float>(placement.scale),
                 static_cast<float>(point.y) - label->get_size().y * 0.5F));
         }
-        label->add_theme_font_size_override("font_size",std::max(1,presentation::ui::font_pixel_height(
-            component->integer(data::ui::Field::font_point_size).value_or(0),camera.height)));
+        const int pixels = std::max(1,presentation::ui::font_pixel_height(
+            component->integer(data::ui::Field::font_point_size).value_or(0),camera.height));
+        label->add_theme_font_size_override("font_size",pixels);
+        // WGCH-215: the original centres a text's first line on its point: its text cell (the face's GDI cell, the engine's
+        // own metrics for a system face) is centred there and later lines follow one cell apart. Hanging the text from the
+        // point instead put every title and the "Requirements:" line half a line low, onto the icons below.
+        if (const auto face = state.label_faces.find(name); face != state.label_faces.end()
+            && label->get_vertical_alignment() == VERTICAL_ALIGNMENT_TOP && name != "corrupt_close") {
+            const auto font = label->get_theme_font("font");
+            if (font.is_valid()) {
+                const float ascent = static_cast<float>(font->get_ascent(pixels));
+                const float descent = static_cast<float>(font->get_descent(pixels));
+                const auto cell = presentation::ui::gdi_text_cell(hud_fonts->cache(), face->second, pixels);
+                const float cell_ascent = cell.ascent > 0 ? static_cast<float>(cell.ascent) : ascent;
+                const float cell_height = cell.ascent > 0 ? static_cast<float>(cell.ascent + cell.descent) : ascent + descent;
+                label->set_position(label->get_position() + Vector2(0.0F, cell_ascent - ascent - cell_height * 0.5F));
+                label->add_theme_constant_override("line_spacing", static_cast<int>(std::lround(cell_height - ascent - descent)));
+            }
+        }
     }
     // #7357: a button shown again below keeps its visibility and enabled state through the re-layout, so a press in progress
     // still releases into its action; only the buttons this layout does not show are hidden and disabled, at the end.
@@ -287,6 +309,38 @@ void GalacticMode::State::update_corruption_hud() {
         position(button,name); button->set_hit_rect({{},button->get_size()});
         button->set_icon_texture({}); button->set_tooltip_text({});
         button->set_modulate(Color(1.0F,1.0F,1.0F));
+    }
+    // WGCH-215: the Cancel button's art is its texture at the HUD scale (times the component's Scale), centred on the
+    // component's point; the shorter mesh alone takes the pointer, and the caption is centred in the art.
+    if (state.close) if (const auto* anchor = state.anchors.find("corrupt_close"); anchor && state.close->get_texture_normal().is_valid()) {
+        const auto* component = command_catalog.find("corrupt_close");
+        const auto mesh = presentation::ui::shell_to_screen(anchor->rect, placement);
+        const auto point = anchor->origin ? presentation::ui::shell_to_screen({anchor->origin->x, anchor->origin->y, 0, 0}, placement)
+            : presentation::ui::PixelRect{mesh.x + mesh.width / 2.0, mesh.y + mesh.height / 2.0, 0, 0};
+        const float scale = static_cast<float>(placement.scale) * (component ? component->number(data::ui::Field::scale).value_or(1.0F) : 1.0F);
+        const Vector2 size = state.close->get_texture_normal()->get_size() * scale;
+        const Vector2 corner = Vector2(static_cast<float>(point.x), static_cast<float>(point.y)) - size * 0.5F;
+        state.close->set_position(corner); state.close->set_size(size);
+        state.close->set_hit_rect(Rect2(Vector2(static_cast<float>(mesh.x), static_cast<float>(mesh.y)) - corner,
+            Vector2(static_cast<float>(mesh.width), static_cast<float>(mesh.height))));
+        if (const auto label = state.labels.find("corrupt_close"); label != state.labels.end() && component) {
+            const auto offset = component->vec2(data::ui::Field::text_offset).value_or(data::ui::Vec2{});
+            // The caption's text cell is centred in the art (the engine centres its own, shorter line box).
+            float shift = 0.0F;
+            const int pixels = std::max(1, presentation::ui::font_pixel_height(
+                component->integer(data::ui::Field::font_point_size).value_or(0), camera.height));
+            if (const auto face = state.label_faces.find("corrupt_close"); face != state.label_faces.end())
+                if (const auto font = label->second->get_theme_font("font"); font.is_valid()) {
+                    const auto cell = presentation::ui::gdi_text_cell(hud_fonts->cache(), face->second, pixels);
+                    const float ascent = static_cast<float>(font->get_ascent(pixels));
+                    const float descent = static_cast<float>(font->get_descent(pixels));
+                    if (cell.ascent > 0)
+                        shift = static_cast<float>(cell.ascent) - ascent - (static_cast<float>(cell.ascent + cell.descent) - ascent - descent) * 0.5F;
+                }
+            label->second->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
+            label->second->set_position(corner + Vector2(offset.x, -offset.y) * static_cast<float>(placement.scale) + Vector2(0.0F, shift));
+            label->second->set_size(size);
+        }
     }
     const auto text = [&](const std::string& name, const std::string& value) {
         if (const auto found = state.labels.find(name); found != state.labels.end()) {

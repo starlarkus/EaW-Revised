@@ -1523,6 +1523,8 @@ std::optional<int> GalacticMode::process(const double delta) {
                 || state.tray_moving || (state.ground_hud.pressed_object && state.map_input.box_end);
             cursor.can_grab = !cursor.grabbing
                 && state.pointer_can_grab(viewport->get_mouse_position(), viewport->gui_get_hovered_control());
+            state.update_ground_pad_hover(viewport->get_mouse_position(), viewport->gui_get_hovered_control(),
+                cursor.grabbing || cursor.dragging); // GHUDL-22
             const auto size = viewport->get_visible_rect().size;
             state.mouse_cursor->set_scale(ui::cursor_scale(static_cast<std::uint32_t>(std::max(0.0F, size.x)),
                 static_cast<std::uint32_t>(std::max(0.0F, size.y)))); // CU-03

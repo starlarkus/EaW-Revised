@@ -1,6 +1,7 @@
 #pragma once
 
 #include "eawr/data/ui/shell_anchors.hpp"
+#include "eawr/presentation/ui/fonts.hpp"
 #include "eawr/sim/galactic/snapshot.hpp"
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/label.hpp>
@@ -16,6 +17,7 @@ struct CorruptionHudState {
     EawrTacticalHud* panel{};
     godot::Control* blocker{};
     std::map<std::string, godot::Label*> labels;
+    std::map<std::string, presentation::ui::ResolvedFont> label_faces; // WGCH-215: for the text cell of each label
     std::map<std::string, EawrHudButton*> icons;
     std::map<sim::galactic::corruption_actions::Id, std::string> briefing_keys;
     std::array<std::string, 2> satisfaction_textures; // the information hover card's complete/incomplete markers (WGCI-3)

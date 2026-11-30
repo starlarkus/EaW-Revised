@@ -695,6 +695,7 @@ struct GalacticMode::State final {
     void rebuild_ground_badges();
     void attach_ground_stack_drag(godot::Control* control, galactic_view::ObjectId planet);
     [[nodiscard]] bool pointer_can_grab(godot::Vector2 point, const godot::Control* hovered) const;
+    void update_ground_pad_hover(godot::Vector2 point, const godot::Control* hovered, bool holding);
     bool ground_stack_drop(godot::Vector2 point, bool submit);
     galactic_view::ObjectId dragged_ground_planet{};
     std::vector<galactic_view::ObjectId> dragged_ground_units;
