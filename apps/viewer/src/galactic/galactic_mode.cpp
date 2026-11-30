@@ -666,6 +666,9 @@ bool GalacticMode::State::refresh_game() {
     if (frame.summary_closed && frame.summary_closed_seat == sim::SeatId{galaxy->local.seat})
         (void)galactic_view::acknowledge_battle_summary(acknowledged_battle_summary, frame, frame.summary_closed);
     pending_battle_planet = galactic_view::pending_battle_radar_planet(frame, galaxy->local.player);
+    // WST-123: a story land mission waiting at its banner marks its planet as a pending battle does.
+    if (!pending_battle_planet) if (const auto land = game->pending_land_mission(); land && land->invader == galaxy->local.player)
+        pending_battle_planet = land->planet;
     published_system_hold = bool(frame.pending_conflict) || frame.summary_hold != 0 || bool(frame.battle);
     published_hero_returns = frame.hero_returns;
     const auto& departing = orbit_landing_view.observe(frame, landing_events.events);

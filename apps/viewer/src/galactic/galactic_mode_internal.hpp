@@ -1232,6 +1232,13 @@ struct GalacticMode::State final {
     };
     SelectionCursor selection_cursor;
     void service_selection_cursor();
+    // GHUDL-23: the planet of a battle pending for this seat pulses red (GameConstants GUI_Cycle_Speed, GUI_Darken_Level).
+    struct BattleHighlight final {
+        galactic_view::ObjectId planet{};
+        double started{};
+        std::optional<std::pair<double, double>> constants; // speed, level; read once
+    } battle_highlight;
+    void service_battle_highlight();
     struct ZoomSample {
         std::uint64_t frame{};
         double animation_time{};

@@ -218,6 +218,7 @@ void GalacticMode::State::update_hud() {
     update_black_market_hud();
     service_black_market_encyclopedia();
     service_selection_cursor();
+    service_battle_highlight(); // GHUDL-23
     const auto labels_timer = measure_frame(FramePhase::hud_labels);
     update_planet_labels();
     service_planet_hover();
@@ -2119,7 +2120,11 @@ void GalacticMode::State::build_command_bar_choices(const pugi::xml_document& do
         // seeds the ground-tab entry so the card has a size before the first update.
         if (!pads.empty()) button->set_texture_normal(command_texture(pads.front()));
         if (!dark.empty()) button->set_texture_disabled(command_texture(dark.front()));
-        button->set_texture_hover(command_texture(command_bar_token(component, data::ui::Field::mouse_over_texture_name)));
+        // GHUDL-24: the card's mouse-over art is added over the pad and the unit's icon (it has no alpha), lightening the card.
+        if (!component.flag(data::ui::Field::swap_texture))
+            button->set_special_overlays(command_texture(command_bar_token(component, data::ui::Field::mouse_over_texture_name)),
+                {}, {}, false, true);
+        else button->set_texture_hover(command_texture(command_bar_token(component, data::ui::Field::mouse_over_texture_name)));
         button->set_texture_pressed(command_texture(command_bar_token(component, data::ui::Field::selected_texture_name)));
         button->set_action([this, name = component.name] {
             raise_story_click(name); // #5922: the plots hear a production-card press (BFC names its cards), whatever the card does
@@ -2145,7 +2150,6 @@ void GalacticMode::State::build_command_bar_queues() {
         button->set_button_mask(MOUSE_BUTTON_MASK_RIGHT);
         button->set_order_icon({}, false);
         button->set_texture_normal(command_texture(command_bar_token(component, data::ui::Field::blank_texture_name)));
-        button->set_texture_hover(command_texture(command_bar_token(component, data::ui::Field::mouse_over_texture_name)));
         auto* dial = memnew(EawrBuildQueueDial);
         dial->set_name("build_queue_dial");
         dial->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
@@ -2154,6 +2158,11 @@ void GalacticMode::State::build_command_bar_queues() {
         button->add_child(dial); queue_dials.emplace(component.name, dial);
         auto* percent = memnew(EawrHudText); percent->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
         button->add_child(percent); queue_percent.emplace(component.name, percent);
+        // GHUDL-24: the slot's mouse-over art is added over it (no alpha), as on the production cards.
+        if (!component.flag(data::ui::Field::swap_texture))
+            button->set_special_overlays(command_texture(command_bar_token(component, data::ui::Field::mouse_over_texture_name)),
+                {}, {}, false, true);
+        else button->set_texture_hover(command_texture(command_bar_token(component, data::ui::Field::mouse_over_texture_name)));
         // #5922: a queue slot cancels on a right release, but the story hears the left release (generic rule, WGP-182; no walked
         // rule says a right release raises it: unverified, WST-37).
         button->set_left_release_action([this, name = component.name] { raise_story_click(name); });
