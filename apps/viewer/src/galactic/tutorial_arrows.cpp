@@ -57,6 +57,17 @@ bool GalacticMode::State::apply_tutorial_cursor(const sim::galactic::story::Cons
         } else if (region.size() < 6 || !core::iequals(std::string_view(region).substr(0, 6), "FLASH_")) {
             return true; // not a region keyword: nothing to point at
         }
+        // The original brings a flashed planet that is off the screen into view first (the camera keeps its zoom).
+        if (galaxy && !tactical && seat_flight().state() == galactic_view::CameraState::overview)
+            for (const auto& planet : galaxy->planets) {
+                if (!core::iequals(planet.name, arrow.name)) continue;
+                const auto point = tutorial_planet_points.find(planet.id);
+                const bool shown = point != tutorial_planet_points.end() && point->second.second == planet_label_pass
+                    && point->second.first.x >= 0.0F && point->second.first.y >= 0.0F
+                    && point->second.first.x < static_cast<float>(camera.width) && point->second.first.y < static_cast<float>(camera.height);
+                if (!shown) { seat_flight().position(planet.position); apply_camera(); }
+                break;
+            }
         arrows.add(std::move(arrow));
         return true;
     }
