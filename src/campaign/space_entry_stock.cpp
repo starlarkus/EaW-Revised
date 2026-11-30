@@ -1482,7 +1482,8 @@ core::Result<std::optional<RecordedAdmission>> StockSpaceEntry::corruption_missi
     // #7466: the very predicate the pre-debit probe asked (WGCH-197/199). A choice it accepts is built here, so the service
     // never refuses a mission the player was already charged for. The record has no forces, so this is also availability.
     if (!corruption_mission_ready(choice, record.invader, record.defender)) return R::success({});
-    Arbitration arbitration; arbitration.route = ConflictRoute::tactical; arbitration.forced_tactical = true;
+    // WGCH-219: the mission waits behind the pending battle banner until the player presses its one button, Begin.
+    Arbitration arbitration; arbitration.route = ConflictRoute::pending_tactical; arbitration.forced_tactical = true;
     return R::success(RecordedAdmission{0, std::move(record), arbitration});
 }
 bool StockSpaceEntry::corruption_mission_ready(const gc::CorruptionChoice& choice, const gc::PlayerId invader,
@@ -1577,6 +1578,13 @@ core::Result<script::foc::PreparedAiSession> StockSpaceEntry::prepare_ai(const C
     setup.evaluate_in_galactic_context = std::move(parent_query);
     setup.galactic_planets.assign(impl_->planets.begin(), impl_->planets.end());
     std::sort(setup.galactic_planets.begin(), setup.galactic_planets.end());
+    // SSU-10: the campaign's other active players stay findable by faction (battle player identities are the campaign's).
+    for (const auto& binding : impl_->plan.player_bindings()) {
+        if (!binding.active) continue;
+        const auto id = binding.player.player_id;
+        if (std::any_of(setup.players.begin(), setup.players.end(), [&](const auto& entry) { return entry.player == id; })) continue;
+        setup.campaign_players.emplace_back(script::foc::ai::upper_case(binding.faction), id);
+    }
     configure_space_ai(setup, record);
     if (story) { setup.story_plots = story->link; setup.wrap_engine = story->wrap; } // WST-45/55
     // BHR-01: the map's hinted objects in record order. A hinted marker is not a battle object: the host shows it as a fixed

@@ -1315,6 +1315,10 @@ void register_functions(ScriptScheduler& scripts, const HostPtr& host, std::vect
         for (const AiPlayer& player : host->setup.players) {
             if (player.faction == key) return one(handle(handle_player, player.player));
         }
+        // SSU-10: a campaign battle also answers the campaign's players that hold no side in it.
+        for (const auto& [faction, player] : host->setup.campaign_players) {
+            if (faction == key) return one(handle(handle_player, player));
+        }
         return none();
     });
     add("FindTarget", [host](BindingContext& context, const ValueList& arguments) {

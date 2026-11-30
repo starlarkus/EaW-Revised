@@ -126,8 +126,9 @@ void provider_missions(const std::vector<eawr::vfs::MountSpec>& mounts) {
         expect(record.corruption_mission && record.layer == cp::BattleLayer::space && record.planet == mission.planet
             && record.invader == human && record.defender == owner->owner && record.forces.empty()
             && record.map_identity == mission.choice.map && record.story_plot == mission.choice.script
-            && built->arbitration.route == cp::ConflictRoute::tactical && built->arbitration.forced_tactical,
-            mission.choice.map + ": WGCH-126: the actor's owner invades, the planet's owner defends, no galactic force, forced tactical");
+            && built->arbitration.route == cp::ConflictRoute::pending_tactical && built->arbitration.forced_tactical,
+            mission.choice.map + ": WGCH-126/219: the actor's owner invades, the planet's owner defends, no galactic force, forced"
+                " tactical behind the pending banner");
         auto resolved = provider->resolve(record, *snapshot, next + 1);
         expect(static_cast<bool>(resolved), mission.choice.map + ": the mission map resolves as a space battle");
         if (!resolved) { std::cerr << resolved.error().code << ": " << resolved.error().message << '\n'; continue; }
@@ -424,7 +425,24 @@ Route player_route(const std::vector<eawr::vfs::MountSpec>& mounts, unsigned wor
     // The menu's order for that row (corruption_hud submits exactly this).
     const auto prepared_choice = *piracy->live_prepared;
     submit(gc::ExecutePreparedAbility{prepared_choice});
-    for (unsigned wait = 0; wait < 900 && !(live->frame().conflict && live->frame().battle); ++wait) step();
+    // WGCH-219: the mission waits behind the pending battle banner, whose one button is Begin. These ticks answer nothing
+    // (step() would press Begin on any prompt, as an unattended player); the session holds its tick while the banner waits,
+    // and after Begin until the loading screen reports the battle ready, so they wait on the frame instead.
+    const auto idle_step = [&] { live->advance_to(++tick); return live->wait_for(tick, std::chrono::seconds(5)); };
+    for (unsigned wait = 0; wait < 900 && !(live->frame().pending_conflict && live->frame().pending_conflict->choice_ready); ++wait)
+        if (!idle_step()) break;
+    const auto pending = live->frame().pending_conflict;
+    expect(pending && pending->choice_ready && pending->arbitration.forced_tactical && !live->frame().conflict,
+        label + ": the mission battle waits for the player's Begin (WGCH-219)");
+    if (pending) {
+        static_cast<void>(idle_step());
+        expect(live->frame().pending_conflict && !live->frame().conflict, label + ": nothing starts the mission but Begin");
+        // The banner's Begin, as the viewer sends it (the held session takes it on the tick it is waiting in).
+        const auto begin = eawr::platform::battle_choice_order(live->frame(), seat, pending->conflict.id, true);
+        expect(begin.has_value(), label + ": Begin is admitted on the mission's banner");
+        if (begin) live->submit(*begin);
+    }
+    for (unsigned wait = 0; wait < 60 && !(live->frame().conflict && live->frame().battle); ++wait) static_cast<void>(idle_step());
     const auto frame = live->frame();
     out.battle = frame.conflict && frame.battle;
     if (!out.battle) {
@@ -469,6 +487,9 @@ Route player_route(const std::vector<eawr::vfs::MountSpec>& mounts, unsigned wor
             << '\n';
         feed->stop(); report(); return finish();
     }
+    expect(loading && loading->descriptor.kind == eawr::platform::CampaignLoadingKind::corruption && loading->descriptor.dialog_map
+            && upper(*loading->descriptor.dialog_map) == upper(map),
+        label + ": the mission's loading screen reads its heading, briefing and picture from the mission map (WGP-169)");
     live->battle_ready(frame.conflict->id);
     feed->set_paused(false);
     for (unsigned more = 0; more < 90; ++more) step();

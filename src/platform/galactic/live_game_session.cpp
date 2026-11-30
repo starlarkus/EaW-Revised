@@ -411,6 +411,13 @@ core::Result<std::unique_ptr<PreparedLiveCampaign>> PreparedLiveCampaign::from_p
         descriptor.kind = conflict.corruption_mission ? CampaignLoadingKind::corruption
             : conflict.tutorial ? CampaignLoadingKind::tutorial
             : !conflict.story_plot.empty() ? CampaignLoadingKind::story : CampaignLoadingKind::ordinary;
+        // WGP-169/170: a mission's dialog map is its authored override map: the map file the conflict names, without the maps
+        // folder the battle resolved it into. The mission heading, briefing and map picture are read from it.
+        if (descriptor.kind != CampaignLoadingKind::ordinary) {
+            const auto& map = conflict.map_identity;
+            const auto folder = map.find_last_of("/\\");
+            if (auto name = folder == std::string::npos ? map : map.substr(folder + 1); !name.empty()) descriptor.dialog_map = std::move(name);
+        }
         for (const auto& planet : snapshot.planets()) if (planet.id == conflict.planet) descriptor.actual_owner = planet.owner;
         bool destroyed = false;
         if (const auto* control = snapshot.control()) for (const auto& planet : control->planets) if (planet.planet == conflict.planet) {
@@ -428,7 +435,7 @@ core::Result<std::unique_ptr<PreparedLiveCampaign>> PreparedLiveCampaign::from_p
                 descriptor.basic_income = destroyed ? planet->planet_destroyed_credit_value : planet->planet_credit_value;
             }
         }
-        // Dialog/original map, current runtime type and queued script are not
+        // An ordinary battle's dialog/original map, current runtime type and queued script are not
         // reconstructible from the selected child map (WGP-161/170).
         return descriptor;
     };

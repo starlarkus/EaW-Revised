@@ -1874,7 +1874,7 @@ void invasion_accept_command() {
     expect(galactic::session_opcodes::invasion_accept == 16 && galactic::session_opcodes::gui_click == 17 && galactic::session_opcodes::corruption_dialog_opened == 18
             && galactic::session_opcodes::seat_admit == 19 && galactic::session_opcodes::story_speech_done == 20
             && galactic::session_opcodes::story_battle_speech_done == 21 && galactic::session_opcodes::story_escape == 22
-            && galactic::session_opcodes::first_reserved == 23,
+            && galactic::session_opcodes::story_land_mission_begin == 23 && galactic::session_opcodes::first_reserved == 24,
         "the coordinator-assigned session opcode leaves the reserved walk range after it");
 
     auto started = LiveGameSession::start(setup(), {.pacing = LiveGameSession::Pacing::driven});

@@ -2245,6 +2245,12 @@ void mod_ai_calls() {
             local_id = p and p.Get_ID() or -1
             local_human = p and p.Is_Human() or false
         end
+        function CampaignPlayerQuery()
+            local absent = Find_Player('Underworld')
+            campaign_id = absent and absent.Get_ID() or -1
+            campaign_objects = absent and table.getn(Find_All_Objects_Of_Type(absent)) or -1
+            unknown_faction = Find_Player('Nobody') == nil
+        end
         function AlliedAfterName(object, player)
             -- Exercise the name-to-log-to-alliance path used by Shared/Util.lua.
             logged_name = tostring(player.Get_Name())
@@ -2427,6 +2433,21 @@ void mod_ai_calls() {
         expect(human && human.value() && std::get<bool>(human.value()->data) == (local == 1),
             "SSU-02: local lookup preserves a human or AI seat's independent control flag");
     }
+    world.host->setup.local_player = std::nullopt;
+    world.host->setup.campaign_players = {{"UNDERWORLD", 7}};
+    invoke(1, "CampaignPlayerQuery", {});
+    {
+        const auto id = scripts.value().read_global(1, "campaign_id");
+        const auto objects = scripts.value().read_global(1, "campaign_objects");
+        const auto unknown = scripts.value().read_global(1, "unknown_faction");
+        expect(id && id.value() && std::get<Real>(id.value()->data) == ai::real(7),
+            "SSU-10: a campaign player with no side in the battle is found by faction");
+        expect(objects && objects.value() && std::get<Real>(objects.value()->data) == ai::real(0),
+            "SSU-10: such a player owns nothing in the battle (an empty table, not nil)");
+        expect(unknown && unknown.value() && std::get<bool>(unknown.value()->data),
+            "SSU-10: a faction neither in the battle nor in the campaign still answers nil");
+    }
+    world.host->setup.campaign_players.clear();
     for (const auto& [id, name, faction] : {std::tuple{2U, "Admiral Test", "EMPIRE"}, std::tuple{3U, "", "ALLY"}}) {
         invoke(1, "AlliedAfterName", {object_handle, player_handle(id)});
         const auto logged = scripts.value().read_global(1, "logged_name");

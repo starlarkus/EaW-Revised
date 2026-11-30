@@ -1279,8 +1279,9 @@ GameSession::GameSession(galactic::GalacticSession galaxy) : impl_(std::make_uni
         auto admission = std::move(*built.value());
         if (!admission.conflict.corruption_mission || admission.conflict.planet != mission.planet
             || admission.conflict.invader != mission.player || admission.conflict.layer != BattleLayer::space
-            || admission.conflict.map_identity != choice.map || admission.arbitration.route != ConflictRoute::tactical
-            || !admission.arbitration.forced_tactical) return R::success(false);
+            || admission.conflict.map_identity != choice.map || !admission.arbitration.forced_tactical
+            || (admission.arbitration.route != ConflictRoute::tactical && admission.arbitration.route != ConflictRoute::pending_tactical))
+            return R::success(false); // WGCH-219: a stock mission waits behind its banner (pending), a fixture's may start at once
         admission.conflict.corruption_request = mission.request;
         auto queued = owner->queue_conflict(std::move(admission.conflict), admission.arbitration);
         return queued ? R::success(true) : R::success(false); // WGCH-08: prepaid queue refusal, not campaign failure

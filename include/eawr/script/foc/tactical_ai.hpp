@@ -538,6 +538,9 @@ struct AiSetup {
     // mode, the galaxy, in a campaign battle). Rebuilt from the campaign plan whenever the child is prepared; never saved, never
     // part of the closure hash or a replay input. Empty in a skirmish, which has no planet objects.
     std::vector<std::uint64_t> galactic_planets;
+    // SSU-10: the campaign's players that hold no side in this battle, by faction (upper case). Find_Player answers them;
+    // they own nothing here. Rebuilt from the campaign plan whenever the child is prepared, like galactic_planets.
+    std::vector<std::pair<std::string, sim::tactical::PlayerId>> campaign_players;
     // The hinted markers hint_objects names (first_marker_object up, ascending).
     std::vector<AiMarkerObject> markers;
     // True once the host fills hint_objects from the map data. While false the lookups still answer from the list but
