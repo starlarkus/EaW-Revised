@@ -2030,6 +2030,9 @@ const std::set<galactic::TypeId>& GameSession::story_heroes() const noexcept { r
 const galactic::story::Engine* GameSession::story_engine() const noexcept {
     return impl_->story_engine ? &*impl_->story_engine : nullptr;
 }
+const galactic::story::SpeechQueue* GameSession::battle_story_speech() const noexcept {
+    return impl_->child && impl_->child_story ? &impl_->child_story->engine().speech() : nullptr;
+}
 core::Result<void> GameSession::apply_story_plot(const galactic::story::PlotCommand& command) {
     return story_plot_applier()(command);
 }

@@ -29,6 +29,28 @@ namespace eawr::presentation::godot_backend {
 using namespace godot;
 
 namespace {
+// WST-121/122: a story battle's speech reports and Escape go back to the campaign session as the local seat's orders, for the
+// battle the session is running when they are sent.
+MapMode::StoryHooks battle_story_hooks(GalacticMode::State& state) {
+    MapMode::StoryHooks hooks;
+    hooks.speech = [&state]() -> std::shared_ptr<const platform::LiveBattleStorySpeech> {
+        return state.game ? state.game->battle_story_speech() : nullptr;
+    };
+    hooks.report = [&state](const sim::EntityId conflict, const std::uint64_t line) {
+        if (!state.game) return;
+        state.game->submit(platform::LiveGameOrder{sim::SeatId{state.galaxy->local.seat}, sim::galactic::StoryBattleSpeechDone{conflict, line}, {}});
+        ++state.submitted_orders;
+    };
+    hooks.escape = [&state] {
+        if (!state.game) return;
+        const auto speech = state.game->battle_story_speech();
+        if (!speech) return; // not a story battle: Escape has no story to reach
+        state.game->submit(platform::LiveGameOrder{sim::SeatId{state.galaxy->local.seat}, sim::galactic::StoryEscape{speech->conflict}, {}});
+        ++state.submitted_orders;
+    };
+    return hooks;
+}
+
 std::uint64_t video_memory() {
     return static_cast<std::uint64_t>(Performance::get_singleton()->get_monitor(Performance::RENDER_VIDEO_MEM_USED));
 }
@@ -622,6 +644,7 @@ bool GalacticMode::State::process_battle_transition(double delta) {
         scene_lifetime = tactical;
         // The battle's options button opens the campaign's menu, the one Escape opens.
         tactical->set_menu_handler([this] { if (save_controls) save_controls->open_menu(); });
+        tactical->set_story_hooks(battle_story_hooks(*this));
         const auto began = std::chrono::steady_clock::now();
         if (!tactical->ready(*tactical_host)) {
             const auto diagnostic = std::string(tactical->failure());
@@ -940,6 +963,7 @@ bool GalacticMode::State::process_handoff(double delta) {
         tactical = std::make_shared<MapMode>(std::move(map));
         scene_lifetime = tactical;
         tactical->set_menu_handler([this] { if (save_controls) save_controls->open_menu(); });
+        tactical->set_story_hooks(battle_story_hooks(*this));
         const auto began = std::chrono::steady_clock::now();
         if (!tactical->ready(*tactical_host)) { failure = "retained-child tactical presentation failed to prepare"; return false; }
         if (audio) audio->tactical();

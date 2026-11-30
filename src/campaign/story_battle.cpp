@@ -56,6 +56,7 @@ struct StoryBattleRuntime::State {
     std::shared_ptr<foc::StoryPlotLink> link;
     std::string module;     // the story script's logical path; empty when no sub-plot names one
     bool victory_noticed{}; // WST-115: the decided battle was told to the plot (saved)
+    bool escape_pending{};  // WST-122: the player's Escape, delivered to the script at the next story service
     // This tick's battle commands and presentation, made before the service and appended after it.
     std::vector<auth::ScriptCommand> commands;
     std::vector<std::string> notes;
@@ -89,9 +90,15 @@ namespace {
 using RuntimeState = StoryBattleRuntime::State;
 
 // WST-45/48/49: the battle rewards of a story plot. The world ones become story commands for the next tick; text, speech
-// and objectives go to the battle presentation. The battle's speech lines end at once (a remake deviation until the
-// battle presentation plays story speech), so the events that wait for them follow.
-core::Result<void> apply_rewards(RuntimeState& state) {
+// and objectives go to the battle presentation. WST-121: a speech line joins the battle's own speech queue, which the
+// presentation plays and reports finished (StoryBattleSpeechDone); a new line first ends the queued ones, each reported done
+// at once with the rewards it triggers run before the new line is queued, as on the galaxy map (WST-109).
+constexpr unsigned max_speech_kill_depth = 16;
+core::Result<void> apply_rewards(RuntimeState& state, unsigned depth = 0);
+core::Result<void> speech_done(RuntimeState& state, const st::SpeechLine& line) {
+    return state.engine->notify(line.owner, st::TextNotice{st::Text::speech_done, line.name, std::nullopt});
+}
+core::Result<void> apply_rewards(RuntimeState& state, const unsigned depth) {
     auto& engine = *state.engine;
     for (auto& record : engine.take_triggered()) {
         if (record.engine_applied) continue;
@@ -117,9 +124,13 @@ core::Result<void> apply_rewards(RuntimeState& state) {
             || type == "STOP_COMMANDBAR_MOVIE" || type == "HIDE_AUTORESOLVE" || type == "SET_ADVISOR") {
             state.presentation(record);
             const auto speech = type == "SPEECH" ? token(record, 0) : type == "MULTIMEDIA" ? token(record, 7) : std::string{};
-            if (!speech.empty()) if (const auto line = engine.queue_speech(record.owner, speech)) {
-                static_cast<void>(engine.finish_speech(line->line));
-                if (auto told = engine.notify(record.owner, st::TextNotice{st::Text::speech_done, line->name, std::nullopt}); !told) return told;
+            if (!speech.empty()) {
+                for (const auto& line : engine.kill_speech()) {
+                    if (auto told = speech_done(state, line); !told) return told;
+                    if (depth < max_speech_kill_depth) if (auto applied = apply_rewards(state, depth + 1); !applied) return applied;
+                }
+                if (!engine.queue_speech(record.owner, speech))
+                    state.note(type + ": speech event " + speech + " is not in the speech table; it never plays or completes (WST-108)");
             }
         } else {
             state.note(type + " is not applied in a battle yet");
@@ -270,10 +281,19 @@ private:
         if (auto served = engine.service(time.value(), false); !served) return served;
         if (auto applied = apply_rewards(state); !applied) return applied;
         const auto calls = engine.take_script_calls();
-        if (calls.empty() || state.module.empty()) return core::Result<void>::success();
+        const bool escape = std::exchange(state.escape_pending, false);
+        if ((calls.empty() && !escape) || state.module.empty()) return core::Result<void>::success();
         const auto running = scripts.instances();
         if (!std::binary_search(running.begin(), running.end(), foc::story_battle_instance)) return core::Result<void>::success();
         std::uint64_t sequence = 2;
+        if (escape) { // WST-122: the script's Story_Handle_Esc, before this tick's trigger calls
+            auth::ScriptEvent event;
+            event.key = {scripts.completed_tick() + 1, foc::producer_foc_story, foc::story_battle_instance, sequence++};
+            event.target = foc::story_battle_instance;
+            event.kind = auth::ScriptEvent::Kind::call;
+            event.name = "Story_Handle_Esc";
+            if (auto posted = scripts.submit_event(std::move(event)); !posted) return posted;
+        }
         for (const auto& call : calls) {
             auth::ScriptEvent event;
             event.key = {scripts.completed_tick() + 1, foc::producer_foc_story, foc::story_battle_instance, sequence++};
@@ -327,6 +347,14 @@ std::shared_ptr<const foc::StoryPlotLink> StoryBattleRuntime::link() const { ret
 const st::Engine& StoryBattleRuntime::engine() const { return *state_->engine; }
 const std::string& StoryBattleRuntime::plot() const { return state_->spec.plot; }
 std::vector<std::string> StoryBattleRuntime::take_notes() { return std::exchange(state_->notes, {}); }
+
+core::Result<void> StoryBattleRuntime::speech_finished(const std::uint64_t line) {
+    const auto finished = state_->engine->finish_speech(line);
+    if (!finished) return core::Result<void>::success();
+    return speech_done(*state_, *finished);
+}
+
+void StoryBattleRuntime::escape() { state_->escape_pending = true; }
 
 core::Result<std::shared_ptr<auth::ScriptEngine>> StoryBattleRuntime::wrap(auth::ScriptedTacticalSession& session,
     std::shared_ptr<auth::ScriptEngine> inner) {

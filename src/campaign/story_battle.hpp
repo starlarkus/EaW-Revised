@@ -18,7 +18,7 @@ namespace eawr::campaign {
 // WST-45/50/51/55: the battle side of a story mission. The mission's plot and its Lua script run inside the mission's
 // battle: Lua `Story_Event` and the plot API reach the plot, the plot's events call the script's `Story_Event_Trigger`, and
 // the plot's battle rewards act on the battle (victory, victory waits, retreat blocks) or are handed to the battle's
-// presentation (text, speech, objectives). The session makes one for a story battle's child, fresh or restored; the child's
+// presentation (text, speech, objectives; speech also joins the battle's speech queue, WST-121). The session makes one for a story battle's child, fresh or restored; the child's
 // script engine runs it (`wrap`), and the session reads its plot when the battle ends.
 class StoryBattleRuntime {
 public:
@@ -43,6 +43,11 @@ public:
     [[nodiscard]] const std::string& plot() const;
     // What the runtime could not apply, once per reason, since the last call.
     [[nodiscard]] std::vector<std::string> take_notes();
+    // WST-121: the presentation finished the battle's front speech line; it leaves the queue only while it is still the front
+    // one, and its STORY_SPEECH_DONE reaches the plot (the rewards run at the next story service).
+    [[nodiscard]] core::Result<void> speech_finished(std::uint64_t line);
+    // WST-122: the player's Escape during the battle's cinematic; the script hears Story_Handle_Esc at the next story service.
+    void escape();
 
     struct State;
 private:

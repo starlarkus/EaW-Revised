@@ -592,7 +592,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         }
         const auto issue = [&](sim::EntityId id) {
             context.issue_command(std::string(verb_cannot_be_killed),
-                {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), handle(handle_game_object, id), arguments[1]});
+                {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), handle(handle_game_object, id), arguments[1]});
         };
         for (const auto member : unit->members) issue(member);
         issue(unit->id);
@@ -614,6 +614,15 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
     player("Enable_As_Actor", [](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
         if (arguments.size() != 1) return fail("Enable_As_Actor takes no arguments");
         context.report(authoritative::codes::unsupported_api, "Enable_As_Actor: the player's AI is not switched to scripted control yet");
+        return none();
+    });
+    // TL-26: player.Select_Object(object) puts the object in that player's selection. The battle HUD does not take a script
+    // selection yet, so after the checks the call is noted.
+    player("Select_Object", [host](BindingContext& context, const ValueList& arguments) -> core::Result<ValueList> {
+        if (arguments.size() != 2)
+            return fail("Select_Object -- invalid number of parameters.  Expected 1, got " + std::to_string(arguments.size() - 1) + ".");
+        if (live_object(*host, arguments[1]) == nullptr) return fail("Select_Object -- invalid type for parameter 1.  Expected game object.");
+        context.report(authoritative::codes::unsupported_api, "Select_Object: the battle HUD does not take a script selection yet");
         return none();
     });
     // Arguments start with the handle itself. A method on a dead object gives nothing (the
@@ -721,7 +730,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
             return fail("Make_Invulnerable: invalid type for parameter 1.  Expected boolean.");
         const ViewUnit* unit = live_object(*host, arguments[0]);
         context.issue_command(std::string(verb_make_invulnerable),
-            {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
+            {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], arguments[1]});
         return none();
     });
     // HD-30 (debug build): Take_Damage(amount[, hardpoint name]) takes 1 or 2 arguments (a number, then a string).
@@ -794,7 +803,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         if (!std::holds_alternative<bool>(arguments[1].data))
             return fail("Prevent_All_Fire: invalid type for parameter 1.  Expected boolean.");
         context.issue_command(std::string(verb_prevent_all_fire),
-            {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
+            {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], arguments[1]});
         return none();
     });
     // Teleport_And_Face(object) (debug build): exactly one game object (a script error for a position, another type or
@@ -816,12 +825,12 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         if (target->id >= first_marker_object && target->id < tactical::script_creation_namespace) {
             // BHR-01: a hinted marker is not a battle object, so the caller goes to its point (its facing is kept).
             context.issue_command(std::string(verb_teleport_position),
-                {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], number(numeric::from_fixed(target->position.x)),
+                {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], number(numeric::from_fixed(target->position.x)),
                  number(numeric::from_fixed(target->position.y)), number(numeric::from_fixed(target->position.z))});
             return none();
         }
         context.issue_command(std::string(verb_teleport_and_face),
-            {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
+            {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], arguments[1]});
         return none();
     });
     // Teleport(position) (debug build): exactly one argument, resolved as a position (a position wrapper, an object or a
@@ -840,7 +849,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         const auto point = position_of(*host, arguments[1]);
         if (!point) return fail("Teleport: unable to deduce a position from parameter 1.");
         context.issue_command(std::string(verb_teleport_position),
-            {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], number(numeric::from_fixed(point->x)),
+            {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], number(numeric::from_fixed(point->x)),
              number(numeric::from_fixed(point->y)), number(numeric::from_fixed(point->z))});
         return none();
     });
@@ -853,7 +862,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         if (arguments.size() < 2) return fail("Hide: Missing required boolean parameter.");
         if (!std::holds_alternative<bool>(arguments[1].data)) return fail("Hide: Expected bool parameter.");
         context.issue_command(std::string(verb_hide_sound), {arguments[0], arguments[1]});
-        context.issue_command(std::string(verb_hide), {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
+        context.issue_command(std::string(verb_hide), {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], arguments[1]});
         return none();
     });
     // Set_Selectable(flag) (debug build): exactly one argument (a script error naming
@@ -871,7 +880,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
             context.report(authoritative::codes::script_warning, "Set_Selectable: this object is not selectable.");
             return none();
         }
-        context.issue_command(std::string(verb_selectable), {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
+        context.issue_command(std::string(verb_selectable), {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], arguments[1]});
         return none();
     });
     // Cancel_Hyperspace() (TL-17, debug build): reads no argument and answers nothing. A dead object does nothing; outside a
@@ -884,7 +893,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
             return none();
         const AiType* type = host->type(unit->type);
         if (type == nullptr || !type->cancels_hyperspace) return none();
-        context.issue_command(std::string(verb_cancel_hyperspace), {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], number(LuaNumber(0))});
+        context.issue_command(std::string(verb_cancel_hyperspace), {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], number(LuaNumber(0))});
         return none();
     });
     // Cinematic_Hyperspace_In(frames) (debug build): one number (a script error otherwise: none given, or not a number),
@@ -900,7 +909,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         const AiType* type = host->type(unit->type);
         if (type == nullptr || !(type->moves || type->locomotor))
             return fail("Cinematic_Hyperspace_In: object " + (type != nullptr ? type->name : std::string("object")) + " can't move, so it certainly can't hyperspace.");
-        context.issue_command(std::string(verb_hyperspace_in), {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
+        context.issue_command(std::string(verb_hyperspace_in), {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], arguments[1]});
         return none();
     });
     // Change_Owner(player) (debug build): exactly one argument (a script error otherwise), then a dead object warns and
@@ -917,7 +926,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         if (player == nullptr || player->id > std::numeric_limits<tactical::PlayerId>::max())
             return fail("Change_Owner: invalid type for parameter 1.  Expected player.");
         context.issue_command(std::string(verb_change_owner),
-            {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
+            {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], arguments[1]});
         return none();
     });
     // #7886: Object.Despawn() takes no arguments (a script error otherwise) and removes the object from the battle without any
@@ -931,7 +940,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
             return fail("Despawn: invalid number of parameters.  Expected 0, got " + std::to_string(count) + ".");
         const ViewUnit* unit = live_object(*host, arguments[0]);
         context.issue_command(std::string(verb_despawn),
-            {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0]});
+            {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0]});
         return none();
     });
     // TL-21: Stop() stops the object as the player's stop order does (its arguments are not read); the next tick's order.
@@ -954,7 +963,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
             return fail("Hyperspace_Away -- invalid type for parameter 1.  Expected boolean.");
         const AiType* type = host->type(unit->type);
         if (type == nullptr || !(type->moves || type->locomotor)) return fail("Hyperspace_Away -- object can't move, so it certainly can't hyperspace.");
-        context.issue_command(std::string(verb_despawn), {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0]});
+        context.issue_command(std::string(verb_despawn), {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0]});
         return none();
     });
     // TL-23: Force_Ability_Recharge(name[, seconds]) needs an object with abilities and a known ability name (script errors
@@ -1138,7 +1147,7 @@ void register_methods(ScriptScheduler& scripts, const HostPtr& host, std::vector
         if (arguments.size() != 2 || !std::holds_alternative<bool>(arguments[1].data))
             return fail("Suspend_Locomotor expects one boolean");
         context.issue_command(std::string(verb_suspend_locomotor),
-            {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], arguments[1]});
+            {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], arguments[1]});
         return none();
     });
     // MV-20: face orders use the same ordered and replayed movement path as player face orders.

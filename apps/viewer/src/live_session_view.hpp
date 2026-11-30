@@ -134,6 +134,10 @@ public:
     [[nodiscard]] std::vector<platform::LiveSubObjectHideRequest> take_sub_object_hide_requests() {
         return session_ ? session_->take_sub_object_hide_requests() : std::vector<platform::LiveSubObjectHideRequest>{};
     }
+    // The battle scripts' object-presentation calls (radar blips) since the last call, in script order. Local presentation.
+    [[nodiscard]] std::vector<platform::LivePresentationCall> take_presentation_calls() {
+        return session_ ? session_->take_presentation_calls() : std::vector<platform::LivePresentationCall>{};
+    }
 
     // The story cinematic camera, screen fade and environment requests of the tactical scripts since the last call, in script
     // order (docs/behaviour/tactical-story-cinematic.md). Local presentation: nothing here is part of the world, replay or a save.

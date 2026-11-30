@@ -231,6 +231,28 @@ public:
         godot::Color back_colour{1, 1, 1, 1};
     };
     [[nodiscard]] const std::optional<StoryTextLook>& story_text_look() const noexcept;
+    // WGP-209..212: how the story's objective list looks, from the command bar's objective components (back, header text,
+    // text and icon). Distances are reference units. Empty before build() or when the data lacks one of the four.
+    struct ObjectivePanelLook final {
+        double anchor_x{}, anchor_y{};                 // the back's default offset
+        std::optional<std::array<double, 2>> wide_anchor; // the back's widescreen default offset, when authored
+        double width{}, pad_x{}, pad_y{};              // the back's width and offset
+        double header_row{}, header_gap{};             // the header text's height and width
+        double row{};                                  // the text's height
+        std::size_t wrap{};                            // the text's width: the row limit in characters
+        double icon{};                                 // the icon's width
+        godot::Ref<godot::Font> header_font, text_font;
+        presentation::ui::ResolvedFont header_face, text_face;
+        bool header_outline{}, text_outline{};
+        godot::Color header_colour{1, 1, 1, 1}, failed_colour{1, 0, 0, 1}, text_colour{1, 1, 1, 1}, complete_colour{0.5F, 0.5F, 0.5F, 1};
+        godot::Ref<godot::Texture2D> back;             // null: a plain panel of the back's colour stands in
+        godot::Color back_colour{1, 1, 1, 1};
+        godot::Ref<godot::Texture2D> divider, complete_icon, failed_icon; // null: not drawn
+    };
+    [[nodiscard]] const std::optional<ObjectivePanelLook>& objective_panel_look() const noexcept;
+    // WGP-212: the holocron button; disabled while the story has no objectives. A click runs the handler.
+    void set_story_arc_handler(std::function<void()> handler);
+    void set_story_arc_enabled(bool enabled);
     // #530: the build queue, the credits and the reinforcement pane; null before build() or when
     // the shell has none of them.
     [[nodiscard]] EawrProductionPanel* production() const noexcept;

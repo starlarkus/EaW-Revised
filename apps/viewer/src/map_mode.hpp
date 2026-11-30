@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-namespace eawr::platform { class TacticalFeed; }
+namespace eawr::platform { class TacticalFeed; struct LiveBattleStorySpeech; }
 namespace eawr::presentation::ui { struct SavedGameRequest; }
 namespace eawr::sim::tactical {
 enum class RetreatRefusal : std::uint8_t;
@@ -237,6 +237,15 @@ public:
     // The in-game menu (MNU-19): Escape and the HUD's options button open it. A parent that has a
     // menu of its own (the campaign) hands its opener here and the battle builds none.
     void set_menu_handler(std::function<void()> handler);
+    // WST-121/122: a story battle's speech and Escape. `speech` reads the battle's speech queue (null without one); the battle
+    // plays its lines and hands each finished one to `report`; Escape during the story cinematic calls `escape` (and opens no
+    // menu). A parent without a story leaves them unset.
+    struct StoryHooks {
+        std::function<std::shared_ptr<const platform::LiveBattleStorySpeech>()> speech;
+        std::function<void(sim::EntityId conflict, std::uint64_t line)> report;
+        std::function<void()> escape;
+    };
+    void set_story_hooks(StoryHooks hooks);
     // Quit Game was confirmed in the battle's own menu: the host closes the battle and shows the
     // main menu instead of the screen the battle came from. Valid once process() has returned.
     [[nodiscard]] bool leave_to_menu() const noexcept;

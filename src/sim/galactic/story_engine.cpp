@@ -639,8 +639,10 @@ core::Result<void> Engine::Impl::dispatch_click(std::optional<Player> player, st
 }
 
 // WST-37/55: Lua Story_Event(name[, planet]) reaches every active sub-plot's STORY_AI_NOTIFICATION events (the debug
-// build walks the sub-plots and dispatches synchronously, WST-55). Parameter 1 is the planet list;
-// parameters 2..7 are all notification strings. With a planet the list must be non-empty and name it, without one empty.
+// build walks the sub-plots and dispatches synchronously, WST-55). Parameter 1 is the planet list; parameters 2..7 are all
+// notification strings. The parameters are set in order, empty ones skipped, and setting any of them empties the planet list
+// first, so a notification string after it drops the list. With a planet the list must be non-empty and name it, without one
+// empty.
 core::Result<void> Engine::Impl::dispatch_ai_notification(std::optional<Player> player, const TextNotice& notice) {
     for (const auto s : subplot_walk) {
         if (!state.subplots[s].active || (player && defs[s].owner != *player)) continue; // WST-14
@@ -648,9 +650,11 @@ core::Result<void> Engine::Impl::dispatch_ai_notification(std::optional<Player> 
             if (index[s][e].kind != Kind::ai_notification || !eligible(s, e)) continue;
             const auto& params = defs[s].events[e].params;
             std::vector<std::string> planets, texts;
-            for (const auto& name : params[0]) planets.push_back(upper(name));
-            for (std::size_t slot = 1; slot < token_slots_event; ++slot)
-                for (const auto& text : params[slot]) texts.push_back(upper(text));
+            for (std::size_t slot = 0; slot < token_slots_event; ++slot) {
+                if (params[slot].empty()) continue;
+                planets.clear();
+                for (const auto& value : params[slot]) (slot == 0 ? planets : texts).push_back(upper(value));
+            }
             TextNotice wanted = notice;
             wanted.text = upper(notice.text);
             if (wanted.planet) wanted.planet = upper(*wanted.planet);

@@ -912,6 +912,9 @@ void installed(bool garrison_only, bool population_only, bool commander_only, bo
     data::galactic::Campaign fixture; fixture.name = "SpaceEntryFixture";
     fixture.locations = {superweapon_only ? "NalHutta" : "Shola", "Kamino"}; fixture.planets = fixture.locations; fixture.starting_active_player = "Rebel";
     fixture.starting_tech_levels = {{"Rebel", 0}, {"Empire", 0}}; fixture.max_tech_levels = {{"Rebel", 5}, {"Empire", 5}};
+    // WGT-124: the AI side fights with its galactic player's AI type, so the fixture assigns the Empire one as the stock
+    // conquest campaigns do.
+    fixture.ai_player_control = {{"Empire", "BasicEmpire"}};
     authored.campaigns.push_back(fixture);
     campaign::CampaignSetupOptions options; options.seed = 17; options.solo_reference_human = 1;
     options.players = {{{1, 1, 0}, "Rebel", true}, {{2, 2, 0}, "Empire", true}, {{3, 3, 0}, "Underworld", true},

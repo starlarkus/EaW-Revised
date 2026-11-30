@@ -494,6 +494,9 @@ struct TacticalHud::State final {
     std::shared_ptr<FontProvider> fonts;
     std::array<Ref<Font>, 2> world_group_fonts;
     std::optional<TacticalHud::StoryTextLook> story_text_look;
+    std::optional<TacticalHud::ObjectivePanelLook> objective_panel_look;
+    EawrHudButton* story_arc_button{}; // WGP-212: the holocron
+    std::function<void()> story_arc_handler;
     model::ResolvedFont planet_face;
     std::optional<assets::MegaTextureAtlas> atlas;
     std::unique_ptr<UiTextures> textures;

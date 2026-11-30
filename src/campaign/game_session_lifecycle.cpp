@@ -3,6 +3,7 @@
 #include "game_session_diagnostic.hpp"
 #include "checkpoint_owner_internal.hpp"
 #include "battle_return_internal.hpp"
+#include "story_battle.hpp"
 #include "eawr/campaign/invasion_offer.hpp"
 #include "eawr/campaign/space_entry.hpp"
 #include "eawr/core/gc_profile.hpp"
@@ -646,6 +647,23 @@ core::Result<void> GameSession::process_session_commands(StepContext& tick_conte
                     if (!told) { impl.failure = told.error(); return core::Result<void>::failure(*impl.failure); }
                 }
             }
+        } else if (const auto* spoken = std::get_if<galactic::StoryBattleSpeechDone>(&command.payload)) {
+            // WST-121: the same report for the running story battle's own speech queue, at the agreed tick on every peer. A
+            // report for another battle, or after this one ended, changes nothing.
+            const auto* issuer = impl.seat(command.key.seat);
+            if (!issuer || !issuer->active || issuer->kind != galactic::SeatKind::human)
+                out.diagnostics.push_back(fail<void>("story speech report from a seat without a presentation").error());
+            else if (impl.child && impl.child_story && impl.child->conflict.id == spoken->conflict) {
+                if (auto done = impl.child_story->speech_finished(spoken->line); !done) {
+                    impl.failure = done.error(); return core::Result<void>::failure(*impl.failure);
+                }
+            }
+        } else if (const auto* escape = std::get_if<galactic::StoryEscape>(&command.payload)) {
+            // WST-122: Escape during the running story battle's cinematic reaches its plot's script.
+            const auto* issuer = impl.seat(command.key.seat);
+            if (!issuer || !issuer->active || issuer->kind != galactic::SeatKind::human)
+                out.diagnostics.push_back(fail<void>("story escape from a seat without a presentation").error());
+            else if (impl.child && impl.child_story && impl.child->conflict.id == escape->conflict) impl.child_story->escape();
         } else if (const auto* withdraw = std::get_if<galactic::AutoResolveWithdraw>(&command.payload)) {
             const auto* issuer = impl.seat(command.key.seat);
             const auto progress = auto_resolve_progress();

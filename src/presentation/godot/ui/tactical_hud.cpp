@@ -606,6 +606,11 @@ void TacticalHud::set_hero_tray(std::vector<EawrHeroTray::Icon> friendly, std::v
 }
 Ref<Font> TacticalHud::world_group_font(const bool squadron) const { return state_->world_group_fonts[squadron ? 0 : 1]; }
 const std::optional<TacticalHud::StoryTextLook>& TacticalHud::story_text_look() const noexcept { return state_->story_text_look; }
+const std::optional<TacticalHud::ObjectivePanelLook>& TacticalHud::objective_panel_look() const noexcept { return state_->objective_panel_look; }
+void TacticalHud::set_story_arc_handler(std::function<void()> handler) { state_->story_arc_handler = std::move(handler); }
+void TacticalHud::set_story_arc_enabled(const bool enabled) {
+    if (state_->story_arc_button != nullptr && state_->story_arc_button->is_disabled() == enabled) state_->story_arc_button->set_disabled(!enabled);
+}
 
 EawrProductionPanel* TacticalHud::production() const noexcept { return state_->production; }
 

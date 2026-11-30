@@ -909,7 +909,8 @@ private:
         const auto companies = start_.units.size();
         for (std::size_t index = 0; index < companies; ++index) {
             const StartUnit company = start_.units[index];
-            if (company.role == UnitRole::map_object) continue;
+            // WGT-125: a campaign battle's map-placed squadron (a corruption mission's own fighters) brings its craft too.
+            if (company.role == UnitRole::map_object && !selected_) continue;
             const auto* type = type_selection_->find(company.type);
             if (type == nullptr || type->kind != units::UnitKind::squadron || type->members.empty()) continue;
             sim::tactical::Squadron squadron;
@@ -919,10 +920,10 @@ private:
                 if (craft == nullptr) return Void::failure(fixture_error("craft type " + member.craft + " is not in the unit tables"));
                 // SK-05: the craft is created at its company's point raised by its own height;
                 // place_companies() then moves it to its free point at that height. A demo map's
-                // placed company has no marker to search from: its craft stand on their
-                // Squadron_Offsets slots turned by the company's yaw (MAT-08).
+                // placed company and a campaign map's squadron have no marker to search from: their
+                // craft stand on their Squadron_Offsets slots turned by the company's yaw (MAT-08, WGT-125).
                 Vec3 at = company.state.position;
-                if (company.role == UnitRole::placed && member.offset) {
+                if ((company.role == UnitRole::placed || company.role == UnitRole::map_object) && member.offset) {
                     auto turned = turn_offset(*member.offset, company.yaw_degrees);
                     if (!turned) return Void::failure(turned.error());
                     const auto x = sum(at.x, turned.value().x);

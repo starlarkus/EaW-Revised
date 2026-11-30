@@ -130,8 +130,10 @@ to be an agreed tick. So the story keeps its own lines and the presentation repo
   `Story_Event_Trigger`, and the decided battle sends `STORY_VICTORY` for the winner's faction. Of the plot's rewards,
   `VICTORY`, `ENABLE_VICTORY` and `DISABLE_RETREAT` become story commands on the battle world (the victory waits of WGS-18/32
   and the story-forced victory of WGS-130, and the tutorial's retreat refusal), the text, speech and objective rewards go to
-  the battle presentation (`verb_story_presentation`), and the battle's speech lines end at once (a deviation until the battle
-  presentation plays story speech). The plot's state is saved with the child's script engine.
+  the battle presentation (`verb_story_presentation`). The speech lines join the battle's own speech queue, which the
+  battle's audio plays and reports line by line (`StoryBattleSpeechDone`, WST-121); Escape during the battle's story
+  cinematic reaches the script's `Story_Handle_Esc` (`StoryEscape`, WST-122). The plot's state is saved with the child's
+  script engine.
 - **Players and map objects (WST-120).** A story battle has every campaign player in it, each playable faction's player
   with its own relations, and keeps the mission map's objects of every faction with a player, so a mission script finds the
   Rebel fleet of the Underworld's Kuat mission. The missions' Lua calls that change the battle (`Stop`, `Hyperspace_Away`,

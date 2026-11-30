@@ -69,6 +69,8 @@ inline constexpr std::string_view pirates_faction_name = "Pirates";
 inline constexpr std::string_view tactical_shell_component = "i_main_skirmish";
 inline constexpr std::string_view tactical_shell_fallback_model = "i_tactical_controls.alo";
 [[nodiscard]] std::string tactical_shell_model(const data::ui::CommandBarCatalog& catalog);
+// WGP-209: the divider under each objective panel header is a fixed texture, not one a component names.
+inline constexpr std::string_view objective_divider_texture = "i_encyclopedia_border.tga";
 // The command bar's mega-texture (the first component that names one; retail
 // `MT_CommandBar`) as the logical path of its `.mtd`.
 [[nodiscard]] std::string command_bar_mega_texture(const data::ui::CommandBarCatalog& catalog);

@@ -1474,8 +1474,12 @@ core::Result<void> TacticalSession::Impl::execute_economy(const PlayerCommand& c
                 // base + k (members in creation order, then the team containers), so same-tick and later script commands
                 // reach it. A reference the world already holds, or more objects than a reference block, aborts the tick
                 // as a staged wrapper has already been returned.
-                const bool spawnable = motion.squadrons.find_squadron(created->type) != nullptr
-                    || motion.squadrons.find_craft(created->type) != nullptr || economy.footprint_of(created->type) != nullptr;
+                // SSU-06: a hero company is created as its deployed space body with its heroes aboard, as a reinforcement
+                // deploys it (WHE-49).
+                const auto* hero = economy.hero(created->type);
+                const TypeId body = hero != nullptr ? hero->deployed : created->type;
+                const bool spawnable = motion.squadrons.find_squadron(body) != nullptr
+                    || motion.squadrons.find_craft(body) != nullptr || economy.footprint_of(body) != nullptr;
                 if (ledger == nullptr || !player || setup.domain != BattleDomain::space || !spawnable
                     || economy.disabled_types.contains(created->type))
                     return Void::failure(detail::diagnostic(diagnostic_codes::invalid_command,
@@ -1486,13 +1490,31 @@ core::Result<void> TacticalSession::Impl::execute_economy(const PlayerCommand& c
                         return Void::failure(detail::diagnostic(diagnostic_codes::invalid_command,
                             "script object factory creation reference is already retained"));
                 CompanySpawn request;
-                request.prototype = UnitState{0, created->type, created->owner};
+                request.prototype = UnitState{0, body, created->owner};
                 request.prototype.position = created->position;
                 request.prototype.rotation = math::identity_quat();
                 request.placement = CompanyPlacement::reinforcement;
                 auto birth = spawn_company(request, staged, stage, tick);
                 if (!birth) return Void::failure(birth.error());
                 const auto& made = birth.value();
+                if (hero != nullptr) {
+                    auto& carrier = staged.at(made.root).state;
+                    adjust_owned(carrier, false);
+                    carrier.purchase_type = created->type;
+                    adjust_owned(carrier, true);
+                    for (const auto& profile : hero->riders) {
+                        if (stage.next_id == invalid_entity_id)
+                            return Void::failure(detail::diagnostic(diagnostic_codes::resource_limit, "stable rider ID space exhausted"));
+                        CarriedObject rider;
+                        rider.entity_id = stage.next_id;
+                        rider.type_id = profile.type;
+                        rider.named_hero = profile.named;
+                        rider.generic_hero = profile.generic;
+                        if (!contain_object(carrier, rider, false))
+                            return Void::failure(detail::diagnostic(diagnostic_codes::worker_failure, "invalid rider parent"));
+                        stage.next_id = stage.next_id == std::numeric_limits<EntityId>::max() ? invalid_entity_id : stage.next_id + 1;
+                    }
+                }
                 if (made.members.size() + made.teams.size() > script_reference_member_limit)
                     return Void::failure(detail::diagnostic(diagnostic_codes::resource_limit,
                         "script object factory creation exceeds its reference block"));

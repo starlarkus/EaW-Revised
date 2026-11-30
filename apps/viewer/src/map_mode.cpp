@@ -147,6 +147,7 @@ void MapMode::retreat_refused(const sim::tactical::RetreatRefusal refusal) {
     if (state_->battle_audio) state_->battle_audio->retreat_refused(refusal);
 }
 void MapMode::set_menu_handler(std::function<void()> handler) { state_->menu_handler = std::move(handler); }
+void MapMode::set_story_hooks(StoryHooks hooks) { state_->story_hooks = std::move(hooks); }
 bool MapMode::leave_to_menu() const noexcept { return state_->leave_to_menu; }
 
 

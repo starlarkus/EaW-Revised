@@ -258,6 +258,13 @@ struct LiveBattleJoin {
     std::vector<sim::galactic::SeatId> pending{};
 };
 
+// WST-121: a story battle's speech queue and the battle it belongs to.
+struct LiveBattleStorySpeech {
+    sim::EntityId conflict{};
+    sim::galactic::story::SpeechQueue queue;
+    friend bool operator==(const LiveBattleStorySpeech&, const LiveBattleStorySpeech&) = default;
+};
+
 struct LiveGameFrame {
     std::shared_ptr<const sim::galactic::GalacticSnapshot> previous;
     std::shared_ptr<const sim::galactic::GalacticSnapshot> latest;
@@ -521,6 +528,9 @@ public:
     // order and submits StorySpeechDone for each one that finishes or cannot start; a changed kill count means stop every speech
     // playing. The same pointer comes back until the lines change.
     [[nodiscard]] std::shared_ptr<const sim::galactic::story::SpeechQueue> story_speech() const;
+    // WST-121: the running story battle's own speech queue, played like the galactic one and reported line by line with
+    // StoryBattleSpeechDone for its conflict; null without a story battle.
+    [[nodiscard]] std::shared_ptr<const LiveBattleStorySpeech> battle_story_speech() const;
     // Returns a conflict-scoped feed. Stale feeds cannot start or command a later child.
     // Readiness belongs to the live pacer; it never enters GameSession's state or replay.
     [[nodiscard]] std::shared_ptr<TacticalFeed> battle_feed(sim::EntityId conflict, sim::galactic::SeatId seat);

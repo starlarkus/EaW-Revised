@@ -67,6 +67,8 @@ EAWR_GALACTIC_POLICY(CorruptionDialogOpened, human_wire);
 EAWR_GALACTIC_POLICY(GuiClick, human_wire); // a seat raises its own HUD click to its own plots (WST-37)
 EAWR_GALACTIC_POLICY(InvasionAccept, human_wire); // the sending seat accepts its own prepared selection (GCMP-04)
 EAWR_GALACTIC_POLICY(StorySpeechDone, human_wire); // a seat's presentation reports the front story speech line finished (WST-109)
+EAWR_GALACTIC_POLICY(StoryBattleSpeechDone, human_wire); // the same for a story battle's own speech line (WST-121)
+EAWR_GALACTIC_POLICY(StoryEscape, human_wire); // Escape during a story battle's cinematic (WST-122)
 #undef EAWR_GALACTIC_POLICY
 
 void put(Bytes& bytes, std::uint64_t value, unsigned width) {

@@ -1343,6 +1343,21 @@ void MapMode::State::sync_minimap() {
             view.warnings.push_back({warning.position[0], warning.position[1], warning.age});
         }
     }
+    // BHR-06: a script's radar blip is the same pulsing marker, kept until the script removes it; one placed on an object
+    // follows the object while it lives.
+    for (const auto& [name, blip] : script_blips) {
+        double x = blip.x, y = blip.y;
+        if (blip.object != 0) {
+            const auto instances = latest->instances();
+            const auto at = std::lower_bound(instances.begin(), instances.end(), blip.object,
+                [](const sim::tactical::TacticalInstance& row, sim::EntityId id) { return row.entity_id < id; });
+            if (at != instances.end() && at->entity_id == blip.object) {
+                x = to_double(at->fixed_transform.rows[0][3]);
+                y = to_double(at->fixed_transform.rows[1][3]);
+            }
+        }
+        view.warnings.push_back({x, y, script_blip_clock - blip.added});
+    }
     view.extents = presentation::ui::minimap_extents(bounds->min_x, bounds->max_x, bounds->min_y, bounds->max_y);
     if (const auto& cells = live.battle_frame().fog) {
         const auto& rules = cells->rules;

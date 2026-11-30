@@ -1303,6 +1303,18 @@ void speech_in_the_session() {
     expect(!gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_speech_done, trailing)
         && !gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_speech_done, std::vector<std::uint8_t>(8)),
         "a trailing byte or line zero is malformed");
+    const gc::CommandPayload battle_done = gc::StoryBattleSpeechDone{77, 3};
+    const auto battle_bytes = gc::encode_payload(battle_done);
+    expect(gc::layer_of(battle_done) == gc::CommandLayer::session && gc::opcode_of(battle_done) == gc::session_opcodes::story_battle_speech_done
+        && battle_bytes.size() == 16
+        && gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_battle_speech_done, battle_bytes) == std::optional(battle_done),
+        "WST-121: StoryBattleSpeechDone is a session command carrying the battle and the line id");
+    const gc::CommandPayload escape = gc::StoryEscape{77};
+    const auto escape_bytes = gc::encode_payload(escape);
+    expect(gc::layer_of(escape) == gc::CommandLayer::session && gc::opcode_of(escape) == gc::session_opcodes::story_escape
+        && escape_bytes.size() == 8 && gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_escape, escape_bytes) == std::optional(escape)
+        && !gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_escape, std::vector<std::uint8_t>(8)),
+        "WST-122: StoryEscape is a session command carrying the battle; battle zero is malformed");
     const auto setup = session_setup();
     const auto ids = cp::game_identities(setup);
     const std::vector<st::PlotRecord> records{{1, "p1.xml"}};

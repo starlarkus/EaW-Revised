@@ -544,12 +544,20 @@ int run_installed_campaign(const InstalledCampaignRequest& request) {
         // WST-109: nothing plays the story's speech here, so its lines end as streams that cannot start do. The front line is
         // reported at each sample boundary, where the session stands still, so the report lands on the same tick every run.
         const auto answer_speech = [&](const eawr::platform::LiveGameFrame& frame) {
+            if (!frame.latest) return;
             const auto speech = live.value()->story_speech();
-            if (!speech || speech->lines.empty() || !frame.latest) return;
+            const auto battle = live.value()->battle_story_speech(); // WST-121: a story battle's own lines end the same way
             for (const auto& seat : frame.latest->seats()) {
                 if (seat.kind != gc::SeatKind::human || !seat.active) continue;
-                live.value()->submit(eawr::platform::LiveGameOrder{seat.seat_id, gc::StorySpeechDone{speech->lines.front().line}, {}});
-                ++answered_speech;
+                if (speech && !speech->lines.empty()) {
+                    live.value()->submit(eawr::platform::LiveGameOrder{seat.seat_id, gc::StorySpeechDone{speech->lines.front().line}, {}});
+                    ++answered_speech;
+                }
+                if (battle && !battle->queue.lines.empty()) {
+                    live.value()->submit(eawr::platform::LiveGameOrder{seat.seat_id,
+                        gc::StoryBattleSpeechDone{battle->conflict, battle->queue.lines.front().line}, {}});
+                    ++answered_speech;
+                }
                 return;
             }
         };

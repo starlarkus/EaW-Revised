@@ -212,7 +212,7 @@ void register_tactical_presentation(authoritative::ScriptScheduler& scripts, con
         else if (const auto* flag = std::get_if<bool>(&arguments[1].data)) hidden = *flag;
         else context.report(authoritative::codes::script_error, "Hide_Object: invalid parameter 2, expected a float.");
         context.issue_command(std::string(verb_hide_sound), {arguments[0], boolean(hidden)});
-        context.issue_command(std::string(verb_hide), {number(LuaNumber(static_cast<std::int64_t>(unit->owner))), arguments[0], boolean(hidden)});
+        context.issue_command(std::string(verb_hide), {number(LuaNumber(static_cast<std::int64_t>(script_issuer(*host, unit->owner)))), arguments[0], boolean(hidden)});
         return none();
     });
     // Sub-object hides are transient presentation commands; they are not part of a checkpoint or canonical state.

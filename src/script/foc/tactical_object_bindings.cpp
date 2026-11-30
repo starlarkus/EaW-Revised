@@ -56,16 +56,19 @@ core::Result<std::uint64_t> stage_script_creation(const HostPtr& host, BindingCo
         return refuse(verb + ": invalid type, position or player");
     const auto* profile = host->world ? host->world->economy().upgrade(type->type_id) : nullptr;
     // An ordinary upgrade object is a hidden economy object; any other data-defined object with a footprint is a
-    // unit the ordered commit places at the nearest free spot, as a reinforcement is.
+    // unit the ordered commit places at the nearest free spot, as a reinforcement is. A hero company is created as its
+    // deployed space body (SSU-06).
+    const auto* hero = host->world != nullptr ? host->world->economy().hero(type->type_id) : nullptr;
+    const tactical::TypeId body = hero != nullptr ? hero->deployed : type->type_id;
     const bool upgrade = type->upgrade_object && profile != nullptr && !profile->level_up && profile->bounties.empty();
     const bool unit = !type->upgrade_object && host->world != nullptr
-        && (host->world->economy().footprint_of(type->type_id) != nullptr
-            || (units && (host->world->motion().squadrons.find_squadron(type->type_id) != nullptr
-                          || host->world->motion().squadrons.find_craft(type->type_id) != nullptr)));
+        && (host->world->economy().footprint_of(body) != nullptr
+            || (units && (host->world->motion().squadrons.find_squadron(body) != nullptr
+                          || host->world->motion().squadrons.find_craft(body) != nullptr)));
     if (host->setup.domain != tactical::BattleDomain::space || !(upgrade || unit)
         || host->world->economy().disabled_types.contains(type->type_id))
         return refuse(verb + ": this host supports ordinary space upgrade objects and space units only");
-    const auto layout = host->world->motion().squadrons.spawn_layout(type->type_id);
+    const auto layout = host->world->motion().squadrons.spawn_layout(body);
     if (!layout || layout->members == 0 || layout->members > tactical::script_reference_member_limit
         || layout->teams.size() > tactical::script_reference_member_limit - layout->members)
         return refuse(verb + ": creation has an invalid or oversized squadron layout");

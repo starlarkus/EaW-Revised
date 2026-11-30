@@ -1,5 +1,6 @@
 #include "eawr/core/perf_diag/feed_writer.hpp"
 #include "frame_timer.hpp"
+#include "eawr/platform/live_game_session.hpp"
 #include "startup_trace.hpp"
 #include "gpu_memory_trace.hpp"
 #include "battle_content.hpp"
@@ -1044,23 +1045,59 @@ std::optional<int> MapMode::process(const double delta) {
                 state.battle_story_text->apply(request.event);
             }
         }
+        // WST-121: the battle's story speech plays through the battle audio; each line that finishes or cannot start goes back
+        // to the session. Without battle audio every line ends at once, as a stream that cannot start does.
+        if (state.story_hooks.speech && state.story_hooks.report) {
+            const auto speech = state.story_hooks.speech();
+            if (speech && state.battle_audio) {
+                if (speech != state.story_speech_seen) state.battle_audio->story_speech(speech->queue);
+                for (const auto line : state.battle_audio->take_finished_story_lines()) state.story_hooks.report(speech->conflict, line);
+            } else if (speech) {
+                for (const auto& line : speech->queue.lines)
+                    if (line.line > state.story_speech_reported) {
+                        state.story_speech_reported = line.line;
+                        state.story_hooks.report(speech->conflict, line.line);
+                    }
+            }
+            state.story_speech_seen = speech;
+        }
+        // BHR-04..06: a script's radar blip stays on the radar under its name until removed (OPC-11 words: name, x, y, z as
+        // raw fixed point, object or "-").
+        state.script_blip_clock += delta;
+        for (const auto& call : state.live_session->take_presentation_calls()) {
+            if (call.name == "Remove_Radar_Blip" && !call.arguments.empty()) state.script_blips.erase(call.arguments[0]);
+            if (call.name != "Add_Radar_Blip" || call.arguments.size() < 5) continue;
+            const auto raw = [](const std::string& word) {
+                return static_cast<double>(std::strtoll(word.c_str(), nullptr, 10)) / static_cast<double>(sim::math::Fixed::scale);
+            };
+            state.script_blips[call.arguments[0]] = {raw(call.arguments[1]), raw(call.arguments[2]),
+                call.arguments[4] == "-" ? sim::EntityId{} : sim::EntityId{std::strtoull(call.arguments[4].c_str(), nullptr, 10)},
+                state.script_blip_clock};
+        }
     }
     if (state.battle_story_text && state.perf_host && state.hud) {
         auto* hud = state.hud.get();
         if (!state.story_text_colours) {
             state.story_text_colours.emplace();
             if (state.filesystem)
-                if (const auto constants = data::load_document(*state.filesystem, "data/xml/gameconstants.xml"))
+                if (const auto constants = data::load_document(*state.filesystem, "data/xml/gameconstants.xml")) {
                     state.story_text_colours = viewer::galactic::StoryTextColours::load(constants.value().root);
+                    state.story_text_reveal_rate = viewer::galactic::text_reveal_rate(constants.value().root);
+                }
         }
         BattleStoryText::Frame frame;
         frame.look = hud->story_text_look() ? &*hud->story_text_look() : nullptr;
+        frame.objectives = hud->objective_panel_look() ? &*hud->objective_panel_look() : nullptr;
         const auto size = state.perf_host->get_viewport()->get_visible_rect().size;
         frame.space = hud->hud() ? hud->hud()->space()
             : presentation::ui::reference_space({static_cast<std::uint32_t>(size.x), static_cast<std::uint32_t>(size.y)});
         frame.cinematic = hud->letterbox_wanted();
         frame.colours = &*state.story_text_colours;
+        frame.reveal_rate = state.story_text_reveal_rate;
         state.battle_story_text->service(*state.perf_host, [hud](const std::string& id) { return hud->localized_text(id, id); }, delta, frame);
+        // WGP-212: the holocron shows or hides the objective list, and is disabled while there is none.
+        hud->set_story_arc_handler([text = state.battle_story_text.get()] { text->toggle_objectives(); });
+        hud->set_story_arc_enabled(state.battle_story_text->has_objectives());
     }
     if (state.space) state.space->camera_user_lock(state.story_controls_locked);
     if (state.map_camera) state.map_camera->set_user_locked(state.story_controls_locked);
@@ -1249,6 +1286,12 @@ void MapMode::input(const Ref<InputEvent>& event) {
         && (pressed->get_physical_keycode() != KEY_NONE ? pressed->get_physical_keycode() : pressed->get_keycode())
             == KEY_F4) {
         state.land_overlay->set_shown(!state.land_overlay->shown());
+        return;
+    }
+    // WST-122: Escape during a story cinematic goes to the battle's story (its script's Story_Handle_Esc) and opens no menu.
+    if (const auto* key = Object::cast_to<InputEventKey>(event.ptr());
+        key && key->is_pressed() && !key->is_echo() && key->get_keycode() == KEY_ESCAPE && state.story_cinematic.camera.active()) {
+        if (state.story_hooks.escape) state.story_hooks.escape();
         return;
     }
     // FS-R09, SK-ARR-06: a campaign cinematic takes no world input; its camera is not the player's.

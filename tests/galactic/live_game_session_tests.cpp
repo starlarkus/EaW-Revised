@@ -1873,7 +1873,8 @@ void invasion_accept_command() {
             "invasion accept rejects truncated, trailing and zero-conflict payloads");
     expect(galactic::session_opcodes::invasion_accept == 16 && galactic::session_opcodes::gui_click == 17 && galactic::session_opcodes::corruption_dialog_opened == 18
             && galactic::session_opcodes::seat_admit == 19 && galactic::session_opcodes::story_speech_done == 20
-            && galactic::session_opcodes::first_reserved == 21,
+            && galactic::session_opcodes::story_battle_speech_done == 21 && galactic::session_opcodes::story_escape == 22
+            && galactic::session_opcodes::first_reserved == 23,
         "the coordinator-assigned session opcode leaves the reserved walk range after it");
 
     auto started = LiveGameSession::start(setup(), {.pacing = LiveGameSession::Pacing::driven});

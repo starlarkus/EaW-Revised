@@ -118,6 +118,11 @@ struct MapMode::State final {
     bool story_controls_locked{};
     std::unique_ptr<BattleStoryText> battle_story_text; // a story battle's objectives and screen text (WST-47/48)
     std::optional<viewer::galactic::StoryTextColours> story_text_colours; // WGP-208, read once from the game constants
+    std::optional<float> story_text_reveal_rate; // WGP-197, read with the colours
+    // BHR-06: the battle scripts' radar blips by name, each at its point or on its object, pulsing from when it was added.
+    struct ScriptBlip final { double x{}, y{}; sim::EntityId object{}; double added{}; };
+    std::map<std::string, ScriptBlip> script_blips;
+    double script_blip_clock{};
     // #80: the live battle's shots, hits and explosions; released with the population, declared
     // after the session it reads.
     std::unique_ptr<BattleEffects> battle_effects;
@@ -249,6 +254,9 @@ struct MapMode::State final {
     bool game_menu_warm_done{};
     godot::Node3D* menu_host{};
     std::function<void()> menu_handler;
+    StoryHooks story_hooks;
+    std::shared_ptr<const platform::LiveBattleStorySpeech> story_speech_seen;
+    std::uint64_t story_speech_reported{}; // without battle audio, the newest line already reported
     bool menu_open{};
     std::uint32_t game_menu_opens{};
     std::uint64_t shown_save_failures{};

@@ -46,7 +46,9 @@ inline constexpr std::uint16_t gui_click = 17; // WST-37: a clicked HUD componen
 inline constexpr std::uint16_t corruption_dialog_opened = 18; // WGCH-121
 inline constexpr std::uint16_t seat_admit = 19; // #7869: a human seat joins a loaded save (load prologue only; GC lane 2026-11-18)
 inline constexpr std::uint16_t story_speech_done = 20; // WST-109: a story speech line finished (provisional number, coordinator to confirm)
-inline constexpr std::uint16_t first_reserved = 21;
+inline constexpr std::uint16_t story_battle_speech_done = 21; // WST-121: a story battle's speech line finished (provisional number)
+inline constexpr std::uint16_t story_escape = 22; // WST-122: Escape during a story battle's cinematic (provisional number)
+inline constexpr std::uint16_t first_reserved = 23;
 inline constexpr std::uint16_t last_reserved = 61;
 inline constexpr std::uint16_t debug_set_planet_owner = 62;
 inline constexpr std::uint16_t debug_set_fleet_orbit = 63;
@@ -333,6 +335,18 @@ struct StorySpeechDone {
     std::uint64_t line{};
     friend bool operator==(const StorySpeechDone&, const StorySpeechDone&) = default;
 };
+// WST-121: the same report for a line of a story battle's own plot (the battle's speech queue), named by the battle it belongs to
+// so a late report never reaches the next battle.
+struct StoryBattleSpeechDone {
+    EntityId conflict{};
+    std::uint64_t line{};
+    friend bool operator==(const StoryBattleSpeechDone&, const StoryBattleSpeechDone&) = default;
+};
+// WST-122: the player pressed Escape while a story battle's cinematic ran; the battle plot's script hears Story_Handle_Esc.
+struct StoryEscape {
+    EntityId conflict{};
+    friend bool operator==(const StoryEscape&, const StoryEscape&) = default;
+};
 
 struct PrepareBlackMarket {
     EntityId buyer{};
@@ -399,7 +413,7 @@ using CommandPayload =
         ProductionCommand, SellObject, SeatLeave, SeatRejoin, JoinBattleSide, RecheckOrbit, MoveFleet, LandFleet, BattleChoice, AutoResolveWithdraw, ObserverCommand,
         PrepareBlackMarket, BuyBlackMarket, PrepareGalacticAbility, ExecutePreparedAbility, CancelGalacticAbility,
         LaunchFromSurface, LaunchFleet, TransferSurface, SetFleetPathfinder, TransferFleetMembers, BattleSummaryAcknowledge, InvasionAccept, DeployGroundAbility, SetGroundLayout, LandUnits, GuiClick, CorruptionDialogOpened,
-        StorySpeechDone>;
+        StorySpeechDone, StoryBattleSpeechDone, StoryEscape>;
 
 struct CommandOrderKey {
     std::uint64_t tick{};

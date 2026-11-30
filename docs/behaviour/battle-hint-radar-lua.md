@@ -11,6 +11,7 @@ Debug-build walk, 2026-11-20, for the tactical hosts' unbound `Find_Hint`, `Find
 | BHR-03 | `Find_All_Objects_With_Hint(hint)` takes exactly one string (a count or type mismatch is a script error), compares without case against every hint object whatever its type, and returns a table of the matches in list order; no match is an empty table. | debug build |
 | BHR-04 | `Add_Radar_Blip(position or object, name)` in a battle takes exactly two arguments. A first argument without a deducible position and a second argument that is not a string are script errors. It adds a permanent blip at that position (tied to the object when one was given) under the CRC of the name. | debug build |
 | BHR-05 | `Remove_Radar_Blip(name)` takes exactly one string and removes the blip stored under the CRC of that name. | debug build |
+| BHR-06 | A battle script's blip is drawn as the radar's attack-warning marker (the same command bar component, pulsing in alpha and size from 255 down to 0 and back at 1024 per second, size scale pulse/512 + 0.5), and it lasts until removed; one placed on an object follows the object's position. Ours: drawn on the battle minimap with the SND-40 marker art and pulse, kept per name by the viewer. | retail build MIS-E07 |
 
 ## Remake behaviour
 
@@ -25,5 +26,5 @@ Debug-build walk, 2026-11-20, for the tactical hosts' unbound `Find_Hint`, `Find
   of its type nearest its authored position (whole planar units, lowest identity on a tie), each unit named once. Such a
   battle marks the hints as hosted. Elsewhere the list stays empty and each call records an unsupported-API diagnostic, as
   before; script-spawned hint strings (`Spawn_Unit` hints) are not set yet.
-- `Add_Radar_Blip` and `Remove_Radar_Blip` check their arguments like BHR-04 and BHR-05 and, in a battle, stage one presentation request per call (OPC-11 in object-presentation-calls.md); the viewer keeps the blips outside the simulation state. Drawing them is a viewer follow-up. A galactic plan host records a diagnostic of kind unsupported-API per call, since it has no battle radar. Ground-only behaviour is not separated here: both calls are mode-neutral in a battle.
+- `Add_Radar_Blip` and `Remove_Radar_Blip` check their arguments like BHR-04 and BHR-05 and, in a battle, stage one presentation request per call (OPC-11 in object-presentation-calls.md); the viewer keeps the blips outside the simulation state. The viewer draws them on the battle minimap (BHR-06). A galactic plan host records a diagnostic of kind unsupported-API per call, since it has no battle radar. Ground-only behaviour is not separated here: both calls are mode-neutral in a battle.
 - Neither pair changes simulation state, so replays, checkpoints and the 76-replay baseline are unaffected.

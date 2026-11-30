@@ -435,6 +435,9 @@ struct StockSpaceEntry::Impl {
     tt::AiLevel multiplayer_level{tt::AiLevel::normal}; // the agreed entry name as a level (#8171); set with the name
     std::shared_ptr<const script::foc::AiDifficultyTable> multiplayer_difficulty_table; // the mounted adjustments, as the lobby reads them
     std::map<std::string, script::foc::ai::PlayerType, std::less<>> multiplayer_ai_players;
+    // WGT-124: the AI player type each player's galactic AI player has (its campaign assignment, WGA-02), when that type is
+    // authored; a player missing here holds no AI player.
+    std::map<gc::PlayerId, std::string> battle_ai_types;
     std::map<std::string, std::string> ai_modules;
     std::map<std::string, core::Diagnostic> ai_module_refusals;
     // WST-45: the object types a story battle's script names (its quoted names that are object types), by upper-cased plot
@@ -943,6 +946,22 @@ core::Result<std::shared_ptr<const StockSpaceEntry>> prepare_stock_space_entry(c
     if (!modules) return Result::failure(modules.error());
     impl->ai_xml = std::move(ai.xml);
     impl->ai_modules = std::move(modules).value();
+    if (const auto* campaign = data.campaign(plan.campaign_name())) {
+        std::vector<std::string> paths;
+        for (const auto& [path, xml] : impl->ai_xml) {
+            (void)xml;
+            if (key(path).starts_with("DATA/XML/AI/PLAYERS/")) paths.push_back(path);
+        }
+        auto authored = script::foc::ai::load_ai_data_files(impl->ai_xml,
+            [](auto, auto) { return std::optional<script::foc::ai::Real>{}; }, paths);
+        if (!authored) return Result::failure(authored.error());
+        for (const auto& binding : plan.player_bindings()) {
+            const auto choice = ai_controller_choice(data, *campaign, plan.rules_flavour(), binding.faction);
+            if (!choice.missing.empty() || choice.type.empty()) continue;
+            const auto type = authored.value().players.find(script::foc::ai::upper_case(choice.type));
+            if (type != authored.value().players.end()) impl->battle_ai_types.emplace(binding.player.player_id, type->first);
+        }
+    }
     if (plan.rules_flavour() == CampaignRulesFlavour::multiplayer && !multiplayer_difficulty.empty()) {
         // D10: freeze authored mappings, but resolve only actual AI participants.
         // A human or inactive faction need not declare a tactical AI player type.
@@ -1523,6 +1542,17 @@ core::Result<script::foc::PreparedAiSession> StockSpaceEntry::prepare_ai(const C
         start.players.push_back(std::move(p));
     }
     auto setup = skirmish::ai_setup(start, inputs, tables.value());
+    // WGT-124: an AI side runs the AI player its galactic player holds, not its faction's Basic_AI; a side whose player
+    // holds none runs no battle AI. A human side's dormant fallback keeps the faction's Basic_AI.
+    for (auto& entry : setup.players) {
+        if (!entry.ai) continue;
+        const auto slot = std::find_if(record.tactical.skirmish->slots.begin(), record.tactical.skirmish->slots.end(),
+            [&](const auto& row) { return row.player == entry.player; });
+        if (slot == record.tactical.skirmish->slots.end() || slot->human) continue;
+        const auto type = impl_->battle_ai_types.find(entry.player);
+        if (type != impl_->battle_ai_types.end()) { entry.player_type = type->second; continue; }
+        entry.ai = false; entry.player_type.clear(); entry.difficulty = tt::AiLevel::normal;
+    }
     setup.journal = std::move(journal);
     setup.xml = impl_->ai_xml;
     setup.evaluate_in_galactic_context = std::move(parent_query);

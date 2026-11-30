@@ -284,6 +284,52 @@ int case_galactic_story_hud_state_tests() {
         assert(story_text_placement(metrics, 0.0, 1024.0, false, 3).back_height == 0.0); // no screen: nothing
     }
     {
+        // WGP-210: rows end at the last space before the limit; a row with no space ends one short of it.
+        using eawr::viewer::galactic::wrap_objective_text;
+        const std::u16string first = u"1. Aaaaa Bbbbbb Ccccccccccc Ddddddd"; // 35 units
+        const auto two = wrap_objective_text(first + u" eeee fffffff.", 40, 1280.0);
+        assert(two.size() == 2 && two[0] == first && two[1] == u"eeee fffffff.");
+        const auto solid = wrap_objective_text(std::u16string(45, u'x'), 40, 1280.0);
+        assert(solid.size() == 2 && solid[0].size() == 39 && solid[1].size() == 6);
+        assert(wrap_objective_text(u"short", 40, 1280.0).size() == 1 && wrap_objective_text(u"", 40, 1280.0).empty());
+        assert(wrap_objective_text(std::u16string(1025, u'x'), 40, 1280.0).empty());
+        assert(wrap_objective_text(std::u16string(39, u'x'), 40, 800.0).size() == 2); // 95% of the limit on an 800-pixel screen
+    }
+    {
+        // WGP-209/211: the stock components' numbers at 1280x720 (0.9375 pixels a unit) with two failed objectives of two and
+        // three rows and an open one of one row, as a retail capture of the Underworld story's Mandalore piracy mission
+        // shows them: the panel from x 1012 to 1262 and y 573 to 688, the header's centre at y 583, the first row at 604.
+        using namespace eawr::viewer::galactic;
+        const ObjectivePanelMetrics metrics{530.0, -350.0, 266.0, 5.0, 2.0, 18.0, 5.0, 16.0, 40, 16.0};
+        using Status = eawr::sim::galactic::story::ObjectiveStatus;
+        std::vector<ObjectivePanelRow> rows{
+            {1, Status::failed, false, u"Aaaaa Bbbbbb Ccccccccccc Ddddddd eeee fffffff."},
+            {2, Status::failed, false, u"Aaaa bbb Ccccccccccc Cccc Dddddd ooo oo hhhhhh bb ccccccccc ddd Eeeee Fffffff."},
+            {3, Status::incomplete, false, u"Gggggg hhh Iiiiiiiiiii Jjjj Kkkkkk."}};
+        const auto panel = objective_panel_placement(metrics, rows, u"Info", u"Objectives", 720.0 / 768.0, 1280.0, 720.0);
+        assert(panel.back_left == 1012.1875 && panel.back_top == 572.8125 && panel.back_width == 249.375 && panel.back_height == 115.3125);
+        using Kind = ObjectivePanelItem::Kind;
+        assert(panel.items.size() == 10); // header, divider, two icons, six rows
+        assert(panel.items[0].kind == Kind::header && panel.items[0].x == 1024.375 && panel.items[0].y == 583.125);
+        assert(panel.items[1].kind == Kind::divider && panel.items[1].x == 1136.875 && panel.items[1].y == 593.90625);
+        assert(panel.items[2].kind == Kind::failed_icon && panel.items[2].x == 1024.375 && panel.items[2].y == 603.75);
+        assert(panel.items[3].kind == Kind::text && panel.items[3].x == 1031.875 && panel.items[3].y == 603.75
+            && panel.items[3].text == u"1. Aaaaa Bbbbbb Ccccccccccc Ddddddd" && panel.items[3].tone == ObjectivePanelItem::Tone::failed);
+        assert(panel.items[9].text == u"3. Gggggg hhh Iiiiiiiiiii Jjjj Kkkkkk." && panel.items[9].tone == ObjectivePanelItem::Tone::normal
+            && panel.items[9].y == 603.75 + 5.0 * 15.0);
+        // A suggestion objective opens a battle-info section above, numbered by its place in the list; a complete objective
+        // shows the check box in the text's second colour.
+        rows[0].suggestion = true;
+        rows[2].status = Status::complete;
+        const auto both = objective_panel_placement(metrics, rows, u"Info", u"Objectives", 720.0 / 768.0, 1280.0, 720.0);
+        assert(both.items[0].text == u"Info" && both.items[1].kind == Kind::divider);
+        assert(both.items[2].text == u"1. Aaaaa Bbbbbb Ccccccccccc Ddddddd" && both.items[2].tone == ObjectivePanelItem::Tone::normal);
+        const auto header = std::find_if(both.items.begin() + 1, both.items.end(), [](const auto& item) { return item.kind == Kind::header; });
+        assert(header != both.items.end() && header->text == u"Objectives");
+        assert(both.items.back().tone == ObjectivePanelItem::Tone::complete && (both.items.end() - 2)->kind == Kind::complete_icon);
+        assert(objective_panel_placement(metrics, {}, u"Info", u"Objectives", 1.0, 1024.0, 768.0).items.empty());
+    }
+    {
         // WGP-208: the style word picks the game constants' colour, an authored colour replaces it, nothing gives none.
         using eawr::viewer::galactic::StoryTextColours;
         StoryTextColours colours;

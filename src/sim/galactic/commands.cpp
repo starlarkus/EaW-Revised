@@ -81,6 +81,8 @@ CommandLayer layer_of(const CommandPayload& payload) noexcept {
                           [](const GuiClick&) { return CommandLayer::session; },
                           [](const CorruptionDialogOpened&) { return CommandLayer::session; },
                           [](const StorySpeechDone&) { return CommandLayer::session; },
+                          [](const StoryBattleSpeechDone&) { return CommandLayer::session; },
+                          [](const StoryEscape&) { return CommandLayer::session; },
                           [](const ProductionCommand&) { return CommandLayer::galactic; },
                           [](const SellObject&) { return CommandLayer::galactic; },
                           [](const ObserverCommand&) { return CommandLayer::galactic; },
@@ -133,6 +135,8 @@ std::uint16_t opcode_of(const CommandPayload& payload) noexcept {
                           [](const GuiClick&) { return session_opcodes::gui_click; },
                           [](const CorruptionDialogOpened&) { return session_opcodes::corruption_dialog_opened; },
                           [](const StorySpeechDone&) { return session_opcodes::story_speech_done; },
+                          [](const StoryBattleSpeechDone&) { return session_opcodes::story_battle_speech_done; },
+                          [](const StoryEscape&) { return session_opcodes::story_escape; },
                           [](const ProductionCommand&) { return galactic_opcodes::production; },
                           [](const SellObject&) { return galactic_opcodes::sell_object; },
                           [](const ObserverCommand&) { return galactic_opcodes::observer_intelligence; },
@@ -181,6 +185,8 @@ std::vector<std::uint8_t> encode_payload(const CommandPayload& payload) {
                    [&](const InvasionAccept& command) { detail::put_u64(bytes, command.conflict); },
                    [&](const CorruptionDialogOpened& command) { detail::put_u64(bytes, command.planet); },
                    [&](const StorySpeechDone& command) { detail::put_u64(bytes, command.line); },
+                   [&](const StoryBattleSpeechDone& command) { detail::put_u64(bytes, command.conflict); detail::put_u64(bytes, command.line); },
+                   [&](const StoryEscape& command) { detail::put_u64(bytes, command.conflict); },
                    [&](const GuiClick& command) {
                        if (command.component.empty() || command.component.size() > max_gui_component_name) return;
                        for (const unsigned char c : command.component) if (c <= 0x20 || c >= 0x7F) return;
@@ -316,6 +322,17 @@ std::optional<CommandPayload> decode_payload(
         if (opcode == session_opcodes::story_speech_done) {
             StorySpeechDone command;
             if (!reader.read_u64(command.line) || !command.line || reader.remaining()) return std::nullopt;
+            return CommandPayload{command};
+        }
+        if (opcode == session_opcodes::story_battle_speech_done) {
+            StoryBattleSpeechDone command;
+            if (!reader.read_u64(command.conflict) || !command.conflict || !reader.read_u64(command.line) || !command.line
+                || reader.remaining()) return std::nullopt;
+            return CommandPayload{command};
+        }
+        if (opcode == session_opcodes::story_escape) {
+            StoryEscape command;
+            if (!reader.read_u64(command.conflict) || !command.conflict || reader.remaining()) return std::nullopt;
             return CommandPayload{command};
         }
         if (opcode == session_opcodes::gui_click) {

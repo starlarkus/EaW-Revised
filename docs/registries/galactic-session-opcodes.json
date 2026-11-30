@@ -83,6 +83,14 @@
       "constant": "story_speech_done"
     },
     {
+      "opcode": 21,
+      "constant": "story_battle_speech_done"
+    },
+    {
+      "opcode": 22,
+      "constant": "story_escape"
+    },
+    {
       "opcode": 62,
       "constant": "debug_set_planet_owner"
     },
@@ -92,7 +100,7 @@
     }
   ],
   "reserved": {
-    "first": 21,
+    "first": 23,
     "last": 61
   }
 }

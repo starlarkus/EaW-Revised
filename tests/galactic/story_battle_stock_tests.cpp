@@ -4,6 +4,7 @@
 #include "../presentation/galactic/stock_hero_place.hpp"
 #include "galactic_support.hpp"
 #include "galactic/map_input.hpp"
+#include "eawr/battle/start.hpp"
 #include "eawr/campaign/live_conflict.hpp"
 #include "eawr/campaign/live_setup.hpp"
 #include "eawr/campaign/planet_economy.hpp"
@@ -12,11 +13,14 @@
 #include "eawr/data/galactic/galactic_data.hpp"
 #include "eawr/data/xml.hpp"
 #include "eawr/platform/sim_workers.hpp"
+#include "eawr/script/foc/tactical_ai.hpp"
+#include "eawr/sim/tactical/replay.hpp"
 #include "eawr/units/unit_tables_galactic.hpp"
 #include "eawr/vfs/vfs.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <chrono>
 #include <filesystem>
@@ -24,6 +28,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -91,6 +96,14 @@ struct Installed {
         throw std::runtime_error("no such player");
     }
 };
+
+// A battle names an object type by the checksum of its name; this reads those back for the test's report.
+std::map<tt::TypeId, std::string> tactical_type_names(const Installed& installed) {
+    std::map<tt::TypeId, std::string> names;
+    for (const auto& definition : installed.loaded.catalog.definitions())
+        if (definition.category == eawr::data::Category::game_object) names.emplace(eawr::battle::type_id(definition.id), definition.id);
+    return names;
+}
 
 std::string read_text(const eawr::vfs::Vfs& files, std::string_view path) {
     const auto bytes = must(files.open(path));
@@ -189,11 +202,29 @@ void story_battle(bool tiny) {
     bool battled{}, held{}, blocked{}, ended{};
     std::optional<cp::BattleResult> result;
     int after_end = 0;
+    std::uint64_t sequence = 1, reported_line = 0, speech_reports = 0;
+    // The stock mission: Escape during the intro, once its first speech line has been heard (WST-122).
+    std::optional<std::uint64_t> escaped_at, objectives_at;
     for (int i = 0; i < 6000 && after_end < 30; ++i) {
+        if (const auto* battle = game->battle(); !tiny && battle && game->conflict() && !escaped_at && speech_reports > 0
+            && battle->completed_tick() >= 120) {
+            escaped_at = battle->completed_tick();
+            must(game->submit({{game->completed_tick(), human, ++sequence}, gc::StoryEscape{game->conflict()->id}}));
+        }
+        // WST-121: the battle's story speech, reported finished as a presentation without audio does.
+        if (const auto* speech = game->battle_story_speech(); speech && !speech->lines.empty() && game->conflict()
+            && speech->lines.front().line != reported_line) {
+            reported_line = speech->lines.front().line;
+            ++speech_reports;
+            must(game->submit({{game->completed_tick(), human, ++sequence}, gc::StoryBattleSpeechDone{game->conflict()->id, reported_line}}));
+        }
         const auto tick = must(game->step(executor));
         for (const auto& command : tick.battle_presentation)
             if (command.verb == cp::verb_story_presentation && !command.arguments.empty())
-                if (const auto* type = std::get_if<std::string>(&command.arguments[0].data)) presented.push_back(*type);
+                if (const auto* type = std::get_if<std::string>(&command.arguments[0].data)) {
+                    presented.push_back(*type);
+                    if (*type == "ADD_OBJECTIVE" && !objectives_at && game->battle()) objectives_at = game->battle()->completed_tick();
+                }
         if (const auto* battle = game->battle()) {
             battled = true;
             held = held || battle->story_world().victory_waits > 0;
@@ -219,6 +250,10 @@ void story_battle(bool tiny) {
         expect(blocked, "DISABLE_RETREAT blocks both sides' retreat in the stock mission");
         expect(seen("HIDE_AUTORESOLVE") && seen("SET_ADVISOR"), "the mission's begin rewards reach the battle presentation");
         expect(seen("ADD_OBJECTIVE"), "WST-55: the mission script's Story_Event reaches the plot (its objectives appear)");
+        expect(speech_reports > 0, "WST-121: the mission's speech lines wait in the battle's speech queue until they are reported");
+        // The intro plays about 32 seconds without Escape; its cleanup adds the objectives.
+        expect(escaped_at && objectives_at && *objectives_at < *escaped_at + 150,
+            "WST-122: Escape during the intro reaches the script's Story_Handle_Esc, which skips the intro to its objectives");
     }
 }
 
@@ -270,12 +305,410 @@ struct Walk {
     std::vector<std::string> refused, presented, battles;
     std::optional<cp::BattleResult> result;
     std::uint64_t battle_ticks{};
+    std::vector<std::string> problems; // error diagnostics and script errors, each once
+    std::vector<std::string> battle_notes; // every distinct battle script report, for the battle log
+
+    // Space battles are played with the orders a player gives with the mouse, from what a player sees: the enemies in view,
+    // the radar blips the mission's script puts up, and whether its cinematic holds the controls. Once a second, while the
+    // controls are free: Tyber Zann's ship flies to the nearest blip (a mission's pick-ups count only for him) and attacks an
+    // enemy that carries one; every other ship and squadron attacks the nearest enemy in view and otherwise follows him. With
+    // no blip to go for, the fleet goes for the nearest enemy in view, then sweeps the map as a player looks for one.
+    struct Blip { eawr::sim::math::Vec3 position; eawr::sim::EntityId object{}; };
+    const std::map<tt::TypeId, std::string>* type_names{};
+    eawr::sim::EntityId battle_conflict{};
+    std::map<std::string, Blip> blips;
+    bool controls_locked{};
+    std::vector<eawr::sim::math::Vec3> sweep;
+    std::map<eawr::sim::EntityId, eawr::sim::math::Vec3> defences;
+    eawr::sim::EntityId focus_target{};
+    std::uint64_t battle_line{}, battle_line_until{}, battle_line_reported{}; // the battle speech line heard now (WST-121)
+    std::vector<eawr::sim::math::Vec3> dangers; // armed enemies Tyber had to keep clear of: the search avoids them
+    std::set<eawr::sim::EntityId> visited;      // still, unarmed objects a player has flown up to and looked at
+    std::uint64_t next_reinforcement{};
+    std::size_t pool_before{};
+    std::map<eawr::sim::EntityId, eawr::sim::math::Vec3> home; // where each of the player's ships was first seen
+    // What a mission's objective text tells the player to do with a unit: the unit type, and the type it is sent to. Kuat:
+    // "capture the Eclipse" with the boarding shuttle.
+    std::vector<std::pair<std::string, std::string>> errands{{"UM12_BOARDING_SHUTTLE", "ECLIPSE_SUPER_STAR_DESTROYER"}};
+    // The ships the story names as the one to beat, which a player's fleet concentrates on when it is in view. Carida: Thrawn's
+    // flagship (damaging it brings Bossk over).
+    std::vector<std::string> priorities{"ADMONITOR_STAR_DESTROYER_NO_ENGINE_HARDPOINT"};
+    struct Seen { std::string type; double health{}; };
+    std::map<eawr::sim::EntityId, Seen> fleet; // the player's ships at the last look, for the report of losses
+    std::uint64_t next_look{};
+    struct Standing { std::string order; std::uint64_t since{}; };
+    std::map<eawr::sim::EntityId, Standing> standing; // each unit's last order, re-given only when it changes or goes stale
+    std::size_t orders{};
+    std::vector<std::string> battle_log;
 
     void submit(gc::CommandPayload payload) { must(game.submit({{game.completed_tick(), seat, ++sequence}, std::move(payload)})); }
+    [[nodiscard]] std::string type_name(const tt::TypeId type) const {
+        if (type_names) if (const auto found = type_names->find(type); found != type_names->end()) return found->second;
+        return "type " + std::to_string(type);
+    }
+    static double metres(const eawr::sim::math::Fixed value) {
+        return static_cast<double>(value.raw()) / static_cast<double>(eawr::sim::math::Fixed::scale);
+    }
+    static double distance(const eawr::sim::math::Vec3& a, const eawr::sim::math::Vec3& b) {
+        const double x = metres(a.x) - metres(b.x), y = metres(a.y) - metres(b.y), z = metres(a.z) - metres(b.z);
+        return std::sqrt(x * x + y * y + z * z);
+    }
+    void order(const cp::ConflictRecord& conflict, const tt::PlayerId me, std::vector<eawr::sim::EntityId> units, tt::CommandPayload payload) {
+        tt::PlayerCommand command{{game.battle()->completed_tick(), me, 0}, std::move(units), std::move(payload)};
+        if (conflict.tactical.controllers) { command.origin = tt::CommandOrigin::seat; command.issuing_seat = seat; }
+        auto body = tt::encode_command_body(command, conflict.tactical);
+        if (!body) { battle_log.push_back("order not encodable: " + body.error().message); return; }
+        submit(gc::TacticalLayerCommand{conflict.id, tt::command_body_opcode(command), std::move(body).value()});
+        ++orders;
+    }
+    // The script's presentation as the battle HUD reads it: radar blips and the control lock. A new battle starts clean.
+    void watch(const cp::GameTick& tick) {
+        if (const auto* conflict = game.conflict(); conflict && conflict->id != battle_conflict) {
+            battle_conflict = conflict->id;
+            blips.clear(); sweep.clear(); standing.clear(); defences.clear(); home.clear(); fleet.clear(); focus_target = {}; dangers.clear(); visited.clear(); next_reinforcement = 0; pool_before = 0;
+            battle_line = battle_line_until = battle_line_reported = 0;
+            controls_locked = false;
+            next_look = 0;
+        }
+        const auto text = [](const auto& value) { return std::get_if<std::string>(&value.data); };
+        for (const auto& command : tick.battle_presentation) {
+            if (command.verb == eawr::script::foc::verb_lock_controls && !command.arguments.empty())
+                if (const auto* flag = std::get_if<bool>(&command.arguments[0].data)) controls_locked = *flag;
+            if (command.verb != eawr::script::foc::verb_presentation_call || command.arguments.size() < 2) continue;
+            const auto* call = text(command.arguments[0]);
+            const auto* name = text(command.arguments[1]);
+            if (!call || !name) continue;
+            if (*call == "Remove_Radar_Blip") blips.erase(*name);
+            if (*call != "Add_Radar_Blip" || command.arguments.size() < 6) continue;
+            const auto* x = text(command.arguments[2]); const auto* y = text(command.arguments[3]);
+            const auto* z = text(command.arguments[4]); const auto* object = text(command.arguments[5]);
+            if (!x || !y || !z || !object) continue;
+            using eawr::sim::math::Fixed;
+            blips[*name] = {{Fixed::from_raw(std::stoll(*x)), Fixed::from_raw(std::stoll(*y)), Fixed::from_raw(std::stoll(*z))},
+                *object == "-" ? eawr::sim::EntityId{} : eawr::sim::EntityId{std::stoull(*object)}};
+        }
+    }
+    void give(const cp::ConflictRecord& conflict, const tt::PlayerId me, const tt::UnitState& unit, const std::string& what,
+        tt::CommandPayload payload) {
+        auto& last = standing[unit.entity_id];
+        const auto now = game.battle()->completed_tick();
+        if (last.order == what && now < last.since + 450) return; // a player re-clicks a standing order now and then
+        if (last.order != what) battle_log.push_back("tick " + std::to_string(now) + ": " + type_name(unit.type_id) + " " + what);
+        last = {what, now};
+        order(conflict, me, {unit.entity_id}, std::move(payload));
+    }
+    void fly() {
+        const auto* battle = game.battle();
+        const auto* conflict = game.conflict();
+        if (!battle || !conflict || conflict->id != battle_conflict || battle->domain() != tt::BattleDomain::space || battle->outcome()
+            || controls_locked) return;
+        const auto now = battle->completed_tick();
+        if (now < next_look) return;
+        next_look = now + 30;
+        const auto view = game.battle_view(seat);
+        if (!view || !view.value().commandable) return;
+        const auto me = view.value().perspective;
+        const auto players = battle->players();
+        const auto mine = std::find_if(players.begin(), players.end(), [&](const auto& row) { return row.player_id == me; });
+        if (mine == players.end()) return;
+        const auto index = static_cast<std::size_t>(mine - players.begin());
+        std::set<eawr::sim::EntityId> craft, seen;
+        // A squadron is ordered as one: its container stands for it, where its first live craft is.
+        std::map<eawr::sim::EntityId, tt::UnitState> flight_lead;
+        for (const auto& squadron : battle->squadrons()) {
+            craft.insert(squadron.members.begin(), squadron.members.end());
+            for (const auto member : squadron.members)
+                if (const auto state = battle->unit_state(member)) { flight_lead.emplace(squadron.container, *state); break; }
+        }
+        for (const auto& instance : view.value().instances)
+            if ((instance.visible_to & (std::uint64_t{1} << index)) != 0) seen.insert(instance.entity_id);
+        const auto hostile = [&](const tt::PlayerId owner) {
+            const auto row = std::find_if(players.begin(), players.end(), [&](const auto& other) { return other.player_id == owner; });
+            return owner != me && row != players.end() && row->team_id != mine->team_id;
+        };
+        const auto tyber = [&](const tt::UnitState& unit) {
+            const auto named = [&](const tt::TypeId type) {
+                auto name = type_name(type);
+                for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return name.find("tyber") != std::string::npos;
+            };
+            return named(unit.type_id) || (unit.purchase_type != 0 && named(unit.purchase_type))
+                || std::any_of(unit.contained.begin(), unit.contained.end(), [&](const auto& rider) { return named(rider.type_id); });
+        };
+        const auto armed = [&](const tt::UnitState& unit) {
+            const auto lead_craft = flight_lead.find(unit.entity_id);
+            const auto* profile = battle->combat().find(lead_craft == flight_lead.end() ? unit.type_id : lead_craft->second.type_id);
+            return profile && !profile->weapons.empty();
+        };
+        // Enemies worth shooting: the ones in view that are armed or that move (a still, unarmed object such as a data pod is
+        // something to pick up, not a target).
+        const auto all_units = battle->units();
+        std::vector<tt::UnitState> flights; // the squadrons, each where its first live craft is
+        for (const auto& unit : all_units)
+            if (const auto found = flight_lead.find(unit.entity_id); found != flight_lead.end()) {
+                flights.push_back(unit);
+                flights.back().position = found->second.position;
+            }
+        std::vector<tt::UnitState> listed(all_units.begin(), all_units.end());
+        for (auto& unit : listed)
+            for (const auto& flight : flights) if (flight.entity_id == unit.entity_id) unit = flight;
+        const std::span<const tt::UnitState> units(listed);
+        std::vector<const tt::UnitState*> ours, theirs, pickups;
+        for (const auto& unit : units) {
+            if (craft.contains(unit.entity_id)) continue;
+            const bool moves = battle->motion().find(unit.type_id) || flight_lead.contains(unit.entity_id);
+            if (unit.owner == me && moves) ours.push_back(&unit);
+            else if (hostile(unit.owner) && (seen.contains(unit.entity_id) || (flight_lead.contains(unit.entity_id)
+                         && seen.contains(flight_lead.at(unit.entity_id).entity_id)))
+                && (battle->durability_state(unit.entity_id) || flight_lead.contains(unit.entity_id))) {
+                if (armed(unit) || moves) theirs.push_back(&unit);
+                else if (!visited.contains(unit.entity_id)) pickups.push_back(&unit);
+            }
+        }
+        if (ours.empty() || now < 60) return; // the player's first look at the battle
+        const auto upper = [](std::string text) {
+            for (auto& c : text) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            return text;
+        };
+        // A ship's shape as its health bars show it: the lower of its hull and its destroyable hardpoints (a ship's hardpoints
+        // take the hits aimed at them, and some ships die with the last one, HD-02).
+        const auto health = [&](const tt::UnitState& unit) {
+            const auto state = battle->durability_state(unit.entity_id);
+            const auto* profile = battle->durability().find(unit.type_id);
+            if (!state || !profile || profile->max_hull <= eawr::sim::math::Fixed{}) return 1.0;
+            double share = metres(state->hull) / metres(profile->max_hull), left = 0.0, full = 0.0;
+            for (std::size_t i = 0; i < profile->hardpoints.size() && i < state->hardpoints.size(); ++i)
+                if (profile->hardpoints[i].destroyable) { left += metres(state->hardpoints[i]); full += metres(profile->hardpoints[i].max_health); }
+            return full > 0.0 ? std::min(share, left / full) : share;
+        };
+        // Tyber Zann's ship leads (an armed one before a shuttle); every ship that carries him is kept alive.
+        const tt::UnitState* lead{};
+        for (const auto* unit : ours) if (tyber(*unit) && (!lead || (armed(*unit) && !armed(*lead)))) lead = unit;
+        for (const auto* unit : ours) home.try_emplace(unit->entity_id, unit->position);
+        for (auto row = fleet.begin(); row != fleet.end();) {
+            if (std::any_of(ours.begin(), ours.end(), [&](const auto* unit) { return unit->entity_id == row->first; })) { ++row; continue; }
+            battle_log.push_back("tick " + std::to_string(now) + ": lost " + row->second.type + " (" + std::to_string(static_cast<int>(row->second.health * 100)) + "% a second before)");
+            row = fleet.erase(row);
+        }
+        for (const auto* unit : ours) {
+            const auto now_health = health(*unit);
+            if (const auto before = fleet.find(unit->entity_id); tyber(*unit) && before != fleet.end()
+                && static_cast<int>(before->second.health * 10) != static_cast<int>(now_health * 10))
+                battle_log.push_back("tick " + std::to_string(now) + ": " + type_name(unit->type_id) + " at "
+                    + std::to_string(static_cast<int>(now_health * 100)) + "%");
+            fleet[unit->entity_id] = {type_name(unit->type_id), now_health};
+        }
+        const bool escorted = std::any_of(ours.begin(), ours.end(), [&](const auto* unit) { return !tyber(*unit) && armed(*unit); });
+        // Armed enemy objects that do not move (defence satellites, stations), as the player has seen them.
+        for (const auto* enemy : theirs)
+            if (armed(*enemy) && !battle->motion().find(enemy->type_id) && !flight_lead.contains(enemy->entity_id)) defences[enemy->entity_id] = enemy->position;
+        std::erase_if(defences, [&](const auto& row) { return !battle->unit_state(row.first); });
+        const auto near_defence = [&](const eawr::sim::math::Vec3& point) {
+            return std::any_of(defences.begin(), defences.end(), [&](const auto& row) { return distance(row.second, point) < 2500.0; })
+                || std::any_of(dangers.begin(), dangers.end(), [&](const auto& spot) { return distance(spot, point) < 2500.0; });
+        };
+        const auto& from = (lead ? *lead : *ours.front()).position;
+        const auto nearest_enemy = [&](const eawr::sim::math::Vec3& point) {
+            const tt::UnitState* best{};
+            for (const auto* enemy : theirs) if (!best || distance(enemy->position, point) < distance(best->position, point)) best = enemy;
+            return best;
+        };
+        const auto hostile_object = [&](const eawr::sim::EntityId id) -> const tt::UnitState* {
+            for (const auto& unit : units) if (unit.entity_id == id && hostile(unit.owner)) return &unit;
+            return nullptr;
+        };
+        // The goal: the nearest blip, else the nearest enemy in view (the escort's), else the nearest point of the sweep not yet
+        // reached and clear of the defences seen.
+        std::optional<eawr::sim::math::Vec3> goal;
+        eawr::sim::EntityId goal_object{};
+        std::string goal_name;
+        for (const auto& [name, blip] : blips) {
+            auto at = blip.position;
+            if (blip.object) { const auto live = battle->unit_state(blip.object); if (!live) continue; at = live->position; }
+            if (!goal || distance(at, from) < distance(*goal, from)) { goal = at; goal_object = blip.object; goal_name = "blip " + name; }
+        }
+        // A still, unarmed object in view (a data pod on the radar) is something to fly up to and look at, once.
+        for (const auto* object : pickups) {
+            if (distance(object->position, from) < 200.0) { visited.insert(object->entity_id); continue; }
+            if (!goal || (goal_name != "blip" && distance(object->position, from) < distance(*goal, from))) {
+                if (goal && goal_name.starts_with("blip")) break;
+                goal = object->position; goal_object = object->entity_id; goal_name = "blip-like " + type_name(object->type_id);
+            }
+        }
+        if (!goal && escorted) if (const auto* enemy = nearest_enemy(from)) {
+            goal = enemy->position; goal_object = enemy->entity_id; goal_name = type_name(enemy->type_id);
+        }
+        if (!goal) {
+            if (sweep.empty()) sweep = sweep_points(*battle, from);
+            std::erase_if(sweep, [&](const auto& point) { return distance(point, from) < 600.0 || near_defence(point); });
+            const auto next = std::min_element(sweep.begin(), sweep.end(), [&](const auto& a, const auto& b) { return distance(a, from) < distance(b, from); });
+            if (next != sweep.end()) { goal = *next; goal_name = "the sweep"; }
+        }
+        if (!goal) return;
+        // A blip on an armed enemy is a target; a blip on anything else (a pick-up, a wreck the enemy owns) is a place to fly to.
+        const auto* target = goal_object ? hostile_object(goal_object) : nullptr;
+        if (target && !armed(*target)) target = nullptr;
+        const bool pick_up = (goal_name.starts_with("blip")) && !target;
+        // The escort fires together: at the story's named ship when it is in view, else at the enemy nearest the escort's
+        // centre, kept until it dies.
+        const tt::UnitState* focus{};
+        {
+            double x = 0, y = 0; int count = 0;
+            for (const auto* unit : ours) if (!tyber(*unit) && armed(*unit)) { x += metres(unit->position.x); y += metres(unit->position.y); ++count; }
+            if (count > 0) {
+                using eawr::sim::math::Fixed;
+                const eawr::sim::math::Vec3 centre{Fixed::from_raw(static_cast<std::int64_t>(x / count * Fixed::scale)),
+                    Fixed::from_raw(static_cast<std::int64_t>(y / count * Fixed::scale)), from.z};
+                for (const auto* enemy : theirs) {
+                    auto name = type_name(enemy->type_id);
+                    for (auto& c : name) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                    if (std::find(priorities.begin(), priorities.end(), name) != priorities.end()) focus = enemy;
+                }
+                if (!focus) for (const auto* enemy : theirs) if (enemy->entity_id == focus_target) focus = enemy;
+                if (!focus) focus = nearest_enemy(centre);
+                if (focus && distance(focus->position, centre) > 6000.0) focus = nullptr;
+                focus_target = focus ? focus->entity_id : eawr::sim::EntityId{};
+            }
+        }
+        reinforce(*battle, *conflict, me, lead ? home[lead->entity_id] : from);
+        // While a unit is on an errand the escort clears the way to where it is going.
+        const tt::UnitState* errand_target{};
+        for (const auto* unit : ours)
+            for (const auto& [carrier, destination] : errands)
+                if (upper(type_name(unit->type_id)) == carrier)
+                    for (const auto& other : units) if (upper(type_name(other.type_id)) == destination) errand_target = &other;
+        for (const auto* unit : ours) {
+            // A unit the objectives name for a job goes and does it (see `errands`), behind the escort while the escort is still
+            // on its way there.
+            const auto errand = std::find_if(errands.begin(), errands.end(), [&](const auto& row) { return upper(type_name(unit->type_id)) == row.first; });
+            if (errand != errands.end()) {
+                const auto there = std::find_if(units.begin(), units.end(), [&](const auto& other) { return upper(type_name(other.type_id)) == errand->second; });
+                if (there != units.end()) {
+                    const tt::UnitState* guard{};
+                    for (const auto* other : ours)
+                        if (other != unit && !tyber(*other) && armed(*other) && (!guard || distance(other->position, there->position) < distance(guard->position, there->position)))
+                            guard = other;
+                    // It waits where it started until no armed enemy but the destination itself is near the destination.
+                    const bool clear = std::none_of(theirs.begin(), theirs.end(), [&](const auto* enemy) {
+                        return enemy->entity_id != there->entity_id && armed(*enemy) && distance(enemy->position, there->position) < 3000.0;
+                    });
+                    if (guard && !clear) give(*conflict, me, *unit, "waits for the way to " + type_name(there->type_id), tt::MovePayload{home.at(unit->entity_id)});
+                    else give(*conflict, me, *unit, "flies to " + type_name(there->type_id), tt::MovePayload{there->position});
+                    continue;
+                }
+            }
+            if (tyber(*unit)) {
+                // Tyber has to live. Alone, he attacks only the target the mission marks, keeps clear of armed enemies that close
+                // in (unless a pick-up is right there) and otherwise goes about the pick-ups and the search. With an escort, he
+                // fights beside it while in good shape and pulls back to where he started when hurt.
+                if (!escorted) {
+                    if (target && armed(*unit)) { give(*conflict, me, *unit, "attacks " + goal_name, tt::AttackPayload{target->entity_id}); continue; }
+                    const auto* threat = nearest_enemy(unit->position);
+                    const bool close_pick_up = pick_up && distance(*goal, unit->position) < 800.0;
+                    // A ship no tougher than his own he fights while he is in good shape; anything bigger he keeps clear of.
+                    const auto toughness = [&](const tt::UnitState& ship) {
+                        const auto* profile = battle->durability().find(ship.type_id);
+                        return profile ? metres(profile->max_hull) : 0.0;
+                    };
+                    if (threat && armed(*threat) && armed(*unit) && distance(threat->position, unit->position) < 1800.0
+                        && toughness(*threat) <= toughness(*unit) && health(*unit) >= 0.6) {
+                        give(*conflict, me, *unit, "fights " + type_name(threat->type_id) + " #" + std::to_string(threat->entity_id),
+                            tt::AttackPayload{threat->entity_id});
+                        continue;
+                    }
+                    if (threat && armed(*threat) && distance(threat->position, unit->position) < 1800.0 && !close_pick_up) {
+                        const double dx = metres(unit->position.x) - metres(threat->position.x), dy = metres(unit->position.y) - metres(threat->position.y);
+                        const double length = std::max(1.0, std::sqrt(dx * dx + dy * dy));
+                        using eawr::sim::math::Fixed;
+                        const eawr::sim::math::Vec3 away{Fixed::from_raw(static_cast<std::int64_t>((metres(unit->position.x) + dx / length * 2000.0) * Fixed::scale)),
+                            Fixed::from_raw(static_cast<std::int64_t>((metres(unit->position.y) + dy / length * 2000.0) * Fixed::scale)), unit->position.z};
+                        if (std::none_of(dangers.begin(), dangers.end(), [&](const auto& spot) { return distance(spot, threat->position) < 1000.0; }))
+                            dangers.push_back(threat->position);
+                        sweep.clear(); // searched again around the danger
+                        give(*conflict, me, *unit, "keeps clear of " + type_name(threat->type_id), tt::MovePayload{away});
+                        continue;
+                    }
+                    give(*conflict, me, *unit, "flies to " + goal_name, tt::MovePayload{*goal});
+                    continue;
+                }
+                if (!armed(*unit) || health(*unit) < 0.5) {
+                    if (pick_up && unit == lead) give(*conflict, me, *unit, "flies to " + goal_name, tt::MovePayload{*goal});
+                    else give(*conflict, me, *unit, "pulls back", tt::MovePayload{home.at(unit->entity_id)});
+                    continue;
+                }
+                if (pick_up && unit == lead) { give(*conflict, me, *unit, "flies to " + goal_name, tt::MovePayload{*goal}); continue; }
+            }
+            if (errand_target && (!focus || distance(focus->position, unit->position) > 1500.0)) {
+                give(*conflict, me, *unit, "pushes towards " + type_name(errand_target->type_id), tt::AttackMovePayload{errand_target->position, {}});
+                continue;
+            }
+            if (focus) {
+                give(*conflict, me, *unit, "attacks " + type_name(focus->type_id) + " #" + std::to_string(focus->entity_id), tt::AttackPayload{focus->entity_id});
+                continue;
+            }
+            if (const auto* enemy = nearest_enemy(unit->position); enemy && distance(enemy->position, unit->position) < 2500.0) {
+                give(*conflict, me, *unit, "attacks " + type_name(enemy->type_id) + " #" + std::to_string(enemy->entity_id), tt::AttackPayload{enemy->entity_id});
+                continue;
+            }
+            if (target) give(*conflict, me, *unit, "attacks " + goal_name, tt::AttackPayload{target->entity_id});
+            else if (lead && unit != lead) give(*conflict, me, *unit, "escorts Tyber Zann", tt::GuardPayload{{}, lead->entity_id});
+            else give(*conflict, me, *unit, "attack-moves to " + goal_name, tt::AttackMovePayload{*goal, {}});
+        }
+    }
+    // Ships waiting in the reinforcement pool come in, one a second, at the first free point found around `near`.
+    void reinforce(const tt::TacticalSession& battle, const cp::ConflictRecord& conflict, const tt::PlayerId me, const eawr::sim::math::Vec3& near) {
+        const auto ledgers = battle.ledgers();
+        const auto ledger = std::find_if(ledgers.begin(), ledgers.end(), [&](const auto& row) { return row.player == me; });
+        if (ledger == ledgers.end() || ledger->pool.empty() || battle.completed_tick() < next_reinforcement) return;
+        // A ship that did not come in (no room under the population cap yet) is asked for again ten seconds later.
+        if (pool_before != 0 && ledger->pool.size() >= pool_before) next_reinforcement = battle.completed_tick() + 300;
+        pool_before = ledger->pool.size();
+        if (battle.completed_tick() < next_reinforcement) return;
+        const auto type = ledger->pool.front();
+        const auto token = ledger->pool_tokens.empty() ? std::uint64_t{} : ledger->pool_tokens.front();
+        using eawr::sim::math::Fixed;
+        for (const double ring : {600.0, 1200.0, 1800.0})
+            for (int step = 0; step < 8; ++step) {
+                const double angle = step * 3.14159265358979 / 4.0;
+                const eawr::sim::math::Vec3 point{Fixed::from_raw(static_cast<std::int64_t>((metres(near.x) + ring * std::cos(angle)) * Fixed::scale)),
+                    Fixed::from_raw(static_cast<std::int64_t>((metres(near.y) + ring * std::sin(angle)) * Fixed::scale)), near.z};
+                const auto valid = battle.reinforcement_point(me, type, point);
+                if (!valid || !valid.value()) continue;
+                battle_log.push_back("tick " + std::to_string(battle.completed_tick()) + ": brings in " + type_name(type));
+                order(conflict, me, {}, tt::ReinforcePayload{type, point, token, {}});
+                return;
+            }
+    }
+    // A player's search of the map: a six-by-six grid over the fog map's extent (or around the fleet without one).
+    static std::vector<eawr::sim::math::Vec3> sweep_points(const tt::TacticalSession& battle, const eawr::sim::math::Vec3& from) {
+        using eawr::sim::math::Fixed;
+        double left = metres(from.x) - 8000.0, top = metres(from.y) + 8000.0, width = 16000.0, height = 16000.0;
+        if (const auto* fog = battle.fog_cells()) {
+            const auto& rules = fog->rules();
+            left = metres(rules.map_left); top = metres(rules.map_top);
+            width = metres(rules.cell_size) * rules.cells_wide; height = metres(rules.cell_size) * rules.cells_tall;
+        }
+        std::vector<eawr::sim::math::Vec3> points;
+        for (int row = 0; row < 6; ++row)
+            for (int column = 0; column < 6; ++column) {
+                const auto x = left + width * (column * 2 + 1) / 12.0, y = top - height * (row * 2 + 1) / 12.0;
+                points.push_back({Fixed::from_raw(static_cast<std::int64_t>(x * Fixed::scale)), Fixed::from_raw(static_cast<std::int64_t>(y * Fixed::scale)), from.z});
+            }
+        return points;
+    }
     [[nodiscard]] std::shared_ptr<const gc::GalacticSnapshot> snapshot() const { return game.galaxy().snapshot(); }
     [[nodiscard]] bool reached(std::string_view name) const { return game.story_engine()->triggered(plot_name, name); }
     void step() {
         if (const auto& lines = game.story_engine()->speech().lines; !lines.empty()) submit(gc::StorySpeechDone{lines.front().line});
+        // WST-121: a story battle's own lines, each heard for about three seconds (no audio here to time them).
+        if (const auto* speech = game.battle_story_speech(); speech && !speech->lines.empty() && game.conflict()) {
+            const auto& front = speech->lines.front();
+            if (front.line != battle_line) { battle_line = front.line; battle_line_until = game.completed_tick() + 90; }
+            else if (game.completed_tick() >= battle_line_until && battle_line_reported != front.line) {
+                battle_line_reported = front.line;
+                submit(gc::StoryBattleSpeechDone{game.conflict()->id, front.line});
+            }
+        }
         if (const auto pending = game.pending_conflict_view(seat); pending && pending->choice_ready && pending->conflict.id != answered) {
             answered = pending->conflict.id;
             battles.push_back("battle at planet " + std::to_string(pending->conflict.planet) + (pending->arbitration.forced_tactical ? " (forced)" : ""));
@@ -285,7 +718,21 @@ struct Walk {
             acknowledged = hold;
             submit(gc::BattleSummaryAcknowledge{hold});
         }
+        fly();
         const auto tick = must(game.step(executor));
+        watch(tick);
+        for (const auto& row : tick.diagnostics)
+            if (row.severity == eawr::core::Severity::error && std::find(problems.begin(), problems.end(), row.message) == problems.end())
+                problems.push_back(row.message);
+        const auto battle_tick = [&] { return "tick " + std::to_string(game.battle() ? game.battle()->completed_tick() : 0) + ": "; };
+        for (const auto& row : tick.battle_scripts) { // a script error stops its thread: the mission would stall
+            if (row.code == eawr::script::authoritative::codes::script_error && std::find(problems.begin(), problems.end(), row.message) == problems.end())
+                problems.push_back(row.message);
+            if (std::find(battle_notes.begin(), battle_notes.end(), row.message) == battle_notes.end()) {
+                battle_notes.push_back(row.message);
+                battle_log.push_back(battle_tick() + "script note: " + row.message);
+            }
+        }
         for (const auto& row : tick.story_triggers)
             if (row.outcome.starts_with("refused") && row.outcome.find("no live owner yet") == std::string::npos)
                 refused.push_back(row.subplot + " / " + row.event + ": " + row.outcome);
@@ -295,7 +742,11 @@ struct Walk {
                     + " subject=" + std::to_string(event.subject));
         for (const auto& command : tick.battle_presentation)
             if (command.verb == cp::verb_story_presentation && !command.arguments.empty())
-                if (const auto* type = std::get_if<std::string>(&command.arguments[0].data)) presented.push_back(*type);
+                if (const auto* type = std::get_if<std::string>(&command.arguments[0].data)) {
+                    presented.push_back(*type);
+                    const auto* first = command.arguments.size() > 1 ? std::get_if<std::string>(&command.arguments[1].data) : nullptr;
+                    battle_log.push_back(battle_tick() + "plot " + *type + (first && !first->empty() ? " " + *first : ""));
+                }
         if (game.battle()) ++battle_ticks;
         if (tick.result) result = tick.result;
     }
@@ -486,8 +937,8 @@ struct Walk {
 };
 
 // `tiny`: the space missions win by themselves (missions_overlay) and the walk goes on through Act I; otherwise the stock
-// piracy mission runs for two minutes.
-void story_walk(bool tiny) {
+// piracy mission runs for two minutes, or with `play` is played to its end, which must be a win that corrupts Mandalore.
+void story_walk(bool tiny, bool play = false) {
     const Overlay folder{std::filesystem::current_path() / ("story-walk-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
     const Installed installed(tiny ? missions_overlay(folder) : base_mounts());
     const auto plan = installed.plan();
@@ -499,6 +950,8 @@ void story_walk(bool tiny) {
     gc::SeatId human{};
     for (const auto& seat : installed.options.seats) if (seat.kind == gc::SeatKind::human) human = seat.seat_id;
     Walk walk(*root.game(), human, installed.player_of(plan, "Underworld"), executor);
+    const auto names = tactical_type_names(installed);
+    walk.type_names = &names;
     for (const auto& location : plan.locations()) if (location.planet) walk.planets.emplace(location.original_type, location.planet->id);
     for (const auto& binding : plan.type_bindings()) walk.types.emplace(binding.original_type, binding.id);
     walk.market_items = must(cp::load_black_market_item_names(*installed.files));
@@ -532,8 +985,32 @@ void story_walk(bool tiny) {
     if (!walk.corrupt(Type::piracy, "Mandalore_Story")) return report();
     if (!walk.until([&] { return walk.game.battle() != nullptr; }, 3000, "the piracy mission battle starts")) return report();
     const auto seen = [&](std::string_view type) { return std::find(walk.presented.begin(), walk.presented.end(), type) != walk.presented.end(); };
+    if (play) {
+        const auto played = walk.until([&] { return walk.result.has_value(); }, 30 * 60 * 30, "the piracy mission ends");
+        expect(played && walk.result->winner == walk.player, "the stock piracy mission is played to a win");
+        expect(walk.problems.empty(), "the stock piracy mission raises no error");
+        if (played) static_cast<void>(walk.event("CORRUPT_MANDALORE_FOR_TUT"));
+        std::cerr << "  piracy mission: " << walk.orders << " orders, " << walk.battle_ticks << " battle ticks\n";
+        for (const auto& line : walk.battle_log) std::cerr << "    " << line << '\n';
+        for (const auto& line : walk.problems) std::cerr << "  piracy mission: " << line << '\n';
+        return report();
+    }
     if (!tiny) {
+        if (const auto* battle = walk.game.battle()) {
+            // WGT-125: the mission's own fighters and bombers are placed on its map; each squadron comes with its craft.
+            const auto players = battle->players();
+            std::size_t flights = 0;
+            for (const auto& squadron : battle->squadrons())
+                if (const auto container = battle->unit_state(squadron.container); container && !squadron.members.empty()
+                    && std::any_of(players.begin(), players.end(), [&](const auto& row) { return row.player_id == container->owner && row.commandable(); })
+                    && container->owner != 0 && walk.type_name(container->type_id).find("Squadron") != std::string::npos)
+                    ++flights;
+            expect(flights >= 14, "WGT-125: the piracy mission's placed squadrons start with their craft");
+        }
         walk.until([&] { return walk.battle_ticks > 3600 || walk.game.battle() == nullptr; }, 5000, "two minutes of the piracy mission");
+        // WGT-124: the Pirates run the AI player the story campaign gives them (`None`), whose freestore finds its targets.
+        expect(walk.problems.empty(), "WGT-124: two minutes of the piracy mission raise no script error");
+        for (const auto& line : walk.problems) std::cerr << "  piracy mission: " << line << '\n';
         expect(walk.game.battle() != nullptr && walk.game.battle()->story_world().victory_waits == 0,
             "the stock piracy mission runs with its plot and leaves ordinary victory to the battle");
         expect(seen("ADD_OBJECTIVE"), "the piracy mission's objectives appear");
@@ -619,8 +1096,9 @@ void story_walk(bool tiny) {
 // A stock space mission played for two minutes with its own plot and script: Tyber Zann's company starts at the mission's
 // planet (the overlay) and goes up into orbit, and the campaign's main plot is replaced by the mission's LINK_TACTICAL with
 // the parameters the installed plot gives its start event.
-struct MissionCase { std::string_view label, start_event, planet, team; };
-void stock_mission(const MissionCase& mission) {
+struct MissionCase { std::string_view label, start_event, planet, team; std::vector<std::string_view> escort{}; };
+// `play`: played to its end, which must be a win; otherwise two minutes, which must raise no error.
+void stock_mission(const MissionCase& mission, const int minutes, const bool play) {
     const Overlay folder{std::filesystem::current_path() / ("stock-mission-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
     std::filesystem::create_directories(folder.directory / "xml");
     {
@@ -629,7 +1107,11 @@ void stock_mission(const MissionCase& mission) {
         const std::string ryloth = "Underworld, Ryloth, Tyber_Zann_Team_No_Peacebringer";
         const auto at = campaigns.find(ryloth);
         if (at == std::string::npos) throw std::runtime_error("Tyber's starting force is not where the test expects it");
-        campaigns.replace(at, ryloth.size(), "Underworld, " + std::string(mission.planet) + ", " + std::string(mission.team));
+        // The fleet a player builds and brings along: one starting force line each, at the mission's planet.
+        std::string forces = "Underworld, " + std::string(mission.planet) + ", " + std::string(mission.team);
+        for (const auto ship : mission.escort)
+            forces += " </Starting_Forces>\n\t\t<Starting_Forces> Underworld, " + std::string(mission.planet) + ", " + std::string(ship);
+        campaigns.replace(at, ryloth.size(), forces);
         write_text(folder.directory / "xml" / "campaigns_underworld_story.xml", campaigns);
         const auto stock = read_text(*plain, "data/xml/story_campaign_underworld.xml");
         const auto begin = stock.find("<Event Name=\"" + std::string(mission.start_event) + "\">");
@@ -666,45 +1148,56 @@ void stock_mission(const MissionCase& mission) {
     if (!tyber) throw std::runtime_error(std::string(mission.label) + ": Tyber's company is not at the mission planet");
     gc::SeatId human{};
     for (const auto& seat : installed.options.seats) if (seat.kind == gc::SeatKind::human) human = seat.seat_id;
-    must(game->submit({{game->completed_tick(), human, 1}, gc::LaunchFromSurface{{tyber}, 0, 0}}));
-    std::vector<std::string> presented, problems;
-    bool battled{};
-    for (int i = 0; i < 6000; ++i) {
-        const auto tick = must(game->step(executor));
-        for (const auto& command : tick.battle_presentation)
-            if (command.verb == cp::verb_story_presentation && !command.arguments.empty())
-                if (const auto* type = std::get_if<std::string>(&command.arguments[0].data)) presented.push_back(*type);
-        for (const auto& row : tick.diagnostics)
-            if (row.severity == eawr::core::Severity::error && std::find(problems.begin(), problems.end(), row.message) == problems.end())
-                problems.push_back(row.message);
-        for (const auto& row : tick.battle_scripts) // a script error stops its thread: the mission would stall
-            if (row.code == eawr::script::authoritative::codes::script_error && std::find(problems.begin(), problems.end(), row.message) == problems.end())
-                problems.push_back(row.message);
-        if (const auto* battle = game->battle()) {
-            battled = true;
-            if (battle->completed_tick() > 3600) break;
-        }
-        if (tick.result) break;
+    const auto names = tactical_type_names(installed);
+    Walk walk(*game, human, underworld, executor);
+    walk.type_names = &names;
+    walk.submit(gc::LaunchFromSurface{{tyber}, 0, 0});
+    const std::string label(mission.label);
+    walk.until([&] { return walk.game.battle() != nullptr; }, 3000, label + ": the mission's battle starts");
+    if (!play) {
+        walk.until([&] { return walk.result.has_value() || walk.battle_ticks > 3600; }, 5000, label + ": two minutes of the mission");
+        expect(std::find(walk.presented.begin(), walk.presented.end(), "ADD_OBJECTIVE") != walk.presented.end(),
+            label + ": the mission's objectives appear");
+        expect(walk.problems.empty(), label + ": two minutes of the mission raise no error");
+        for (const auto& line : walk.problems) std::cerr << "  " << label << ": " << line << '\n';
+        return;
     }
-    expect(battled, std::string(mission.label) + ": the mission's battle is entered");
-    expect(std::find(presented.begin(), presented.end(), "ADD_OBJECTIVE") != presented.end(),
-        std::string(mission.label) + ": the mission's objectives appear");
-    expect(problems.empty(), std::string(mission.label) + ": two minutes of the mission raise no error");
-    for (const auto& line : problems) std::cerr << "  " << mission.label << ": " << line << '\n';
+    if (!walk.until([&] { return walk.result.has_value(); }, minutes * 60 * 30, label + ": the mission ends"))
+        if (const auto* battle = walk.game.battle()) { // what is still on the field when the mission does not end
+            std::map<std::string, int> left;
+            for (const auto& unit : battle->units())
+                if (unit.owner != 0) ++left["player " + std::to_string(unit.owner) + " " + walk.type_name(unit.type_id)];
+            for (const auto& [what, count] : left) std::cerr << "  still there: " << count << " x " << what << '\n';
+        }
+    expect(std::find(walk.presented.begin(), walk.presented.end(), "ADD_OBJECTIVE") != walk.presented.end(),
+        label + ": the mission's objectives appear");
+    expect(walk.result && walk.result->winner == underworld, label + ": the mission is won");
+    expect(walk.problems.empty(), label + ": the mission raises no error");
+    std::cerr << "  " << label << ": " << walk.orders << " orders, " << walk.battle_ticks << " battle ticks\n";
+    for (const auto& line : walk.battle_log) std::cerr << "    " << line << '\n';
+    for (const auto& line : walk.problems) std::cerr << "  " << label << ": " << line << '\n';
 }
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         const std::string only = argc > 1 ? argv[1] : "";
-        if (only.empty()) { story_battle(true); story_battle(false); }
+        if (only.empty() || only == "battle") { story_battle(true); story_battle(false); }
         if (only.empty() || only == "walk") story_walk(true);
+        if (only == "mandalore") story_walk(false, true); // the first space battle, played to its end
         if (only.empty()) story_walk(false);
-        if (only.empty() || only == "missions") {
-            stock_mission({"Mission 2 (Yavin)", "Underworld_ActI_M02_Start", "Yavin", "Tyber_Zann_Team_No_Peacebringer"});
-            stock_mission({"Mission 9 (Carida)", "Underworld_ActII_M09_Start", "Carida", "Tyber_Zann_Team_No_Peacebringer"});
-            stock_mission({"Mission 12 (Kuat)", "Underworld_ActII_M12_Start", "Kuat", "Tyber_Zann_Team"});
-        }
+        // Without arguments each stock mission runs two minutes. `missions` plays the three to their end, `m02`, `m09` or `m12`
+        // one of them, each for at most 30 minutes or the given number.
+        const int minutes = argc > 2 ? std::stoi(argv[2]) : 30;
+        const bool play = !only.empty();
+        const auto mission = [&](std::string_view key) { return only.empty() || only == "missions" || only == key; };
+        if (mission("m02")) stock_mission({"Mission 2 (Yavin)", "Underworld_ActI_M02_Start", "Yavin", "Tyber_Zann_Team_No_Peacebringer"}, minutes, play);
+        if (mission("m09")) stock_mission({"Mission 9 (Carida)", "Underworld_ActII_M09_Start", "Carida", "Tyber_Zann_Team_No_Peacebringer",
+            {"Vengeance_Frigate", "Vengeance_Frigate", "Vengeance_Frigate", "Crusader_Gunship", "Crusader_Gunship", "Crusader_Gunship",
+                "Crusader_Gunship", "Interceptor4_Frigate", "Interceptor4_Frigate", "Interceptor4_Frigate"}}, minutes, play);
+        if (mission("m12")) stock_mission({"Mission 12 (Kuat)", "Underworld_ActII_M12_Start", "Kuat", "Tyber_Zann_Team",
+            {"Kedalbe_Battleship", "Vengeance_Frigate", "Vengeance_Frigate", "Crusader_Gunship", "Crusader_Gunship", "Interceptor4_Frigate",
+                "Interceptor4_Frigate"}}, minutes, play);
     } catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
     return galactic_test::failures ? 1 : 0;
 }
