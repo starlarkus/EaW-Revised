@@ -1,4 +1,5 @@
 #include "galactic_mode_internal.hpp"
+#include "planet_thumbnails.hpp"
 #include "ui/tactical_hud_internal.hpp"
 #include "eawr/presentation/ui/layout.hpp"
 #include "eawr/presentation/animation/animation.hpp"
@@ -100,6 +101,13 @@ bool GalacticMode::State::build_corruption_hud() {
         setup.meshes.push_back({mesh.blend, shell_texture(mesh.texture), mesh.triangles, {}});
     }
     corruption_menu.panel->setup(std::move(setup), nullptr);
+    // WGCH-217: the planet's picture fills the i_planet_image mesh (laid out each frame while the dialog is open).
+    corruption_menu.picture = memnew(TextureRect); corruption_menu.panel->add_child(corruption_menu.picture);
+    corruption_menu.picture->set_name("corrupt_planet_image");
+    corruption_menu.picture->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+    corruption_menu.picture->set_expand_mode(TextureRect::EXPAND_IGNORE_SIZE);
+    corruption_menu.picture->set_stretch_mode(TextureRect::STRETCH_KEEP_ASPECT_CENTERED);
+    corruption_menu.picture->hide();
     for (const auto& anchor : corruption_menu.anchors.anchors()) {
         const auto* component = command_catalog.find(anchor.name);
         if (!component || !anchor.alt.shown_for(presentation::ui::alt_variant(command_faction))) continue;
@@ -282,7 +290,15 @@ void GalacticMode::State::update_corruption_hud() {
     }
     const auto text = [&](const std::string& name, const std::string& value) {
         if (const auto found = state.labels.find(name); found != state.labels.end()) {
-            found->second->set_text(String::utf8(value.c_str())); found->second->set_visible(!value.empty());
+            auto* label = found->second;
+            label->set_text(String::utf8(value.c_str())); label->set_visible(!value.empty());
+            // WGCH-215: a centred text authored on a point (the planet's name) is centred on that point.
+            if (label->get_horizontal_alignment() == HORIZONTAL_ALIGNMENT_CENTER && label->get_autowrap_mode() == TextServer::AUTOWRAP_OFF)
+                if (const auto* anchor = state.anchors.find(name); anchor && anchor->rect.width <= 1.0F) {
+                    const float width = label->get_minimum_size().x;
+                    label->set_size(Vector2(width, label->get_size().y));
+                    label->set_position(Vector2(label->get_position().x - width * 0.5F, label->get_position().y));
+                }
         }
     };
     if (state.close) {
@@ -375,6 +391,22 @@ void GalacticMode::State::update_corruption_hud() {
             }
         }
     }
+}
+// WGCH-217: the dialog's left panel shows the planet's own galaxy model, turning, on the i_planet_image mesh. The picture is
+// requested every frame the dialog is open (the shared thumbnail renderer draws only planets asked for that frame).
+void GalacticMode::State::service_corruption_picture() {
+    auto& state = corruption_menu;
+    if (!state.picture) return;
+    const auto* anchor = state.anchors.find("i_planet_image");
+    if (!state.facts || !anchor || !state.blocker || !state.blocker->is_visible_in_tree()) { state.picture->hide(); return; }
+    const auto rect = presentation::ui::shell_to_screen(anchor->rect, state.panel->placement());
+    state.picture->set_position(Vector2(static_cast<float>(rect.x), static_cast<float>(rect.y)));
+    state.picture->set_size(Vector2(static_cast<float>(rect.width), static_cast<float>(rect.height)));
+    if (!planet_search_thumbnails) planet_search_thumbnails = std::make_unique<PlanetThumbnails>(*this);
+    const auto texture = planet_search_thumbnails->thumbnail(state.facts->planet,
+        static_cast<std::int32_t>(std::min(rect.width, rect.height)));
+    state.picture->set_texture(texture);
+    state.picture->set_visible(texture.is_valid());
 }
 // WGCH-216: while the dialog is open the encyclopedia popup hangs from its i_corrupt_encycl point. A hovered choice shows the
 // choice's mission requirement icon and name, then its briefing, or the type's encyclopedia text when it has none.

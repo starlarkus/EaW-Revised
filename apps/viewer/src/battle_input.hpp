@@ -212,6 +212,8 @@ public:
     // for the report's overview samples, taken the frame after each wheel or overview key gesture.
     void set_overview_ui(const ui::OverviewUi& value) { overview_ui_ = value; }
     void set_overview_probe(std::function<std::string()> probe) { overview_probe_ = std::move(probe); }
+    // CU-13: whether the HUD control under the pointer can be grabbed (the reinforcement pool's slots).
+    void set_grab_probe(std::function<bool()> probe) { grab_probe_ = std::move(probe); }
 
 private:
     ui::PlayerSettings selection_fallback_{};
@@ -453,6 +455,7 @@ private:
     };
     ui::OverviewUi overview_ui_;
     std::function<std::string()> overview_probe_;
+    std::function<bool()> grab_probe_;
     std::vector<OverviewSample> overview_samples_;
     std::optional<std::uint64_t> overview_sample_pending_;
 };

@@ -302,6 +302,7 @@ struct Walk {
     std::vector<std::string> market_items; // a black market item's id is its position here, from one
     std::uint64_t sequence{};
     eawr::sim::EntityId answered{}, acknowledged{};
+    std::uint64_t begun{}; // the land mission whose Begin was pressed (WST-123)
     std::vector<std::string> refused, presented, battles;
     std::optional<cp::BattleResult> result;
     std::uint64_t battle_ticks{};
@@ -718,6 +719,12 @@ struct Walk {
             acknowledged = hold;
             submit(gc::BattleSummaryAcknowledge{hold});
         }
+        // WST-123: a land corruption mission waits behind its banner; the player presses Begin.
+        if (const auto* land = game.pending_land_mission(); land && land->request != begun) {
+            begun = land->request;
+            battles.push_back("land mission at planet " + std::to_string(land->planet) + " (Begin)");
+            submit(gc::StoryLandMissionBegin{begun});
+        }
         fly();
         const auto tick = must(game.step(executor));
         watch(tick);
@@ -972,6 +979,9 @@ void story_walk(bool tiny, bool play = false) {
     if (!walk.corrupt(Type::intimidation, "Honoghr_Story")) return report();
     if (!walk.event("CORRUPT_HONOGHR_M01A") || !walk.event("CORRUPTION_TUT_PLAYER_CLOSES_MISSION_END_SCREEN")
         || !walk.event("UNDERWORLD_CORRUPTION_TUTORIAL_TASK_TEXT_20")) return report();
+    expect(std::any_of(walk.battles.begin(), walk.battles.end(), [](const auto& line) { return line.ends_with("(Begin)"); })
+        && !walk.game.pending_land_mission(),
+        "WST-123: the Honoghr mission waited behind its banner and was played as won when Begin was pressed");
     // Shola: racketeering needs three Disruptor mercenaries, and uses them up.
     for (int i = 0; i < 3; ++i)
         walk.submit(gc::ProductionCommand{walk.planets.at("Ryloth"), walk.types.at("Underworld_Disruptor_Merc_Squad"),

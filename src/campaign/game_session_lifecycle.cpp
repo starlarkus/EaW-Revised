@@ -664,6 +664,21 @@ core::Result<void> GameSession::process_session_commands(StepContext& tick_conte
             if (!issuer || !issuer->active || issuer->kind != galactic::SeatKind::human)
                 out.diagnostics.push_back(fail<void>("story escape from a seat without a presentation").error());
             else if (impl.child && impl.child_story && impl.child->conflict.id == escape->conflict) impl.child_story->escape();
+        } else if (const auto* begin = std::get_if<galactic::StoryLandMissionBegin>(&command.payload)) {
+            // WST-123: Begin on the banner of the pending land mission plays it as won (WST-116) and then settles the mission
+            // as a won battle would, so its corruption begins after the mission's story, as in the original.
+            const auto* issuer = impl.seat(command.key.seat);
+            const auto& pending = impl.pending_land_mission;
+            if (!issuer || !issuer->active || issuer->kind != galactic::SeatKind::human || !pending
+                || pending->request != begin->request || issuer->player != pending->invader)
+                out.diagnostics.push_back(fail<void>("no land mission of this seat waits for its Begin").error());
+            else {
+                const auto mission = *pending;
+                impl.pending_land_mission.reset();
+                auto played = impl.play_story_mission_won(mission.attacker, mission.plot);
+                if (played) played = impl.world().finish_corruption_mission(mission.request, galactic::CorruptionMissionState::succeeded);
+                if (!played) { impl.failure = played.error(); return core::Result<void>::failure(*impl.failure); }
+            }
         } else if (const auto* withdraw = std::get_if<galactic::AutoResolveWithdraw>(&command.payload)) {
             const auto* issuer = impl.seat(command.key.seat);
             const auto progress = auto_resolve_progress();
@@ -1719,8 +1734,9 @@ core::Result<std::vector<std::uint8_t>> GameSession::save_checkpoint_state(galac
         // Event counters (WST-32/34/35) follow the flags the same way: the tail grows only for a game that is counting.
         // The speech queue (WST-110) comes last, once a story line was queued or killed.
         // WST-50/114: a story battle asked for and not yet queued, and a skipped battle-end screen not yet closed, follow the
-        // speech queue once either is pending.
-        const bool battle = story && (impl_->pending_story_battle.has_value() || impl_->pending_battle_end);
+        // speech queue once either is pending. WST-123: a land mission waiting for its Begin follows them.
+        const bool land = story && impl_->pending_land_mission.has_value();
+        const bool battle = story && (impl_->pending_story_battle.has_value() || impl_->pending_battle_end || land);
         const bool speaking = story && (story->speech != galactic::story::SpeechQueue{} || battle);
         const bool counting = story && (!story->counters.empty() || speaking);
         if (story && (!story->edits.empty() || !story->ai_flags.empty() || counting)) out(story->edits);
@@ -1728,6 +1744,7 @@ core::Result<std::vector<std::uint8_t>> GameSession::save_checkpoint_state(galac
         if (counting) out(story->counters);
         if (speaking) out(story->speech);
         if (battle) out(impl_->pending_story_battle, impl_->pending_battle_end);
+        if (land) out(impl_->pending_land_mission);
         return core::Result<std::vector<std::uint8_t>>::success(std::move(out.bytes));
     } catch (const Invalid& error) { return fail<std::vector<std::uint8_t>>(error.what()); }
 }
@@ -1790,6 +1807,7 @@ core::Result<void> GameSession::load_checkpoint_state(std::span<const std::uint8
         if (story && in.remaining()) in(story->counters); // and the optional event-counter tail
         if (story && in.remaining()) in(story->speech); // and the optional speech-queue tail (WST-110)
         if (story && in.remaining()) in(impl_->pending_story_battle, impl_->pending_battle_end); // WST-50, WST-114
+        if (story && in.remaining()) in(impl_->pending_land_mission); // WST-123
         if (story) if (auto restored = impl_->story_engine->restore(std::move(*story)); !restored) return restored;
         if (in.remaining() || impl_->tick > galactic::galactic_max_ticks || impl_->world().completed_tick() > impl_->tick
             || (!child && impl_->world().completed_tick() != impl_->tick)

@@ -25,6 +25,7 @@ struct CorruptionHudState {
     std::uint32_t encyclopedia_width{}, encyclopedia_height{};
     std::array<EawrHudButton*, 3> choices{};
     EawrHudButton* close{};
+    godot::TextureRect* picture{}; // WGCH-217: the planet's live picture on i_planet_image
     std::array<std::vector<std::string>, 5> display;
     std::shared_ptr<const sim::galactic::GalacticSnapshot> fixture, publication;
     std::optional<sim::galactic::CorruptionMenu> facts;

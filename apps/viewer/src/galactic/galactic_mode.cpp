@@ -396,7 +396,7 @@ bool GalacticMode::State::start_game(platform::LiveGameSession::Options live_opt
         : platform::LiveGameSession::start(galaxy_setup, std::move(live_options));
     if (!started) { failure = core::format_diagnostic(started.error()); return false; }
     game = std::move(started).value();
-    if (story_text) story_text->reset(); if (story_summary) story_summary->reset(); tour.reset(); story_hud = {}; story_hud_cursor = 0; story_hud_ticks = 0; story_hud_reported.clear(); // a new session starts with no story lock or flash
+    if (story_text) story_text->reset(); if (story_summary) story_summary->reset(); tour.reset(); story_hud = {}; story_hud_cursor = 0; tutorial_arrows.arrows.clear(); tutorial_planet_points.clear(); story_hud_ticks = 0; story_hud_reported.clear(); // a new session starts with no story lock or flash
     campaign_root.reset();
     owner_lifetime = game->lifetime();
     add_story_controls(nullptr); // #5857: controls the loaded plots listen to, known only now that the session exists
@@ -1381,6 +1381,15 @@ bool GalacticMode::ready(Node3D& host) {
             return order.has_value();
         }
         if (choice != galactic_view::BattleChoice::fight && choice != galactic_view::BattleChoice::auto_resolve) return false;
+        // WST-123: Begin on a story land mission's banner.
+        if (owner->battle_dialog && owner->battle_dialog->view().story_land_request
+            && owner->battle_dialog->view().story_land_request == conflict) {
+            if (choice != galactic_view::BattleChoice::fight) return false;
+            owner->game->submit(platform::LiveGameOrder{sim::SeatId{owner->galaxy->local.seat},
+                sim::galactic::StoryLandMissionBegin{conflict}, {}});
+            ++owner->submitted_orders;
+            return true;
+        }
         const auto choice_frame = owner->game->frame(sim::SeatId{owner->galaxy->local.seat});
         const auto order = platform::battle_choice_order(choice_frame, sim::SeatId{owner->galaxy->local.seat},
             conflict, choice == galactic_view::BattleChoice::fight);
@@ -1505,6 +1514,19 @@ std::optional<int> GalacticMode::process(const double delta) {
         ui::CursorInput cursor;
         cursor.camera_pan = state.scrolling || (state.orbiting && !ctrl);
         cursor.camera_rotate = state.orbiting && ctrl;
+        // CU-04: a box drawn over the planet's unit pads; a press on a filled pad drags the unit instead.
+        cursor.dragging = state.map_input.box_start && state.map_input.box_end && !state.ground_hud.pressed_object;
+        cursor.locked = state.story_hud.controls_locked(); // CU-14: LOCK_CONTROLS
+        if (auto* viewport = state.host ? state.host->get_viewport() : nullptr) {
+            // CU-13: a fleet, ground stack, pad unit or tray slot in the hand, else a grabbable control under the pointer.
+            cursor.grabbing = viewport->gui_is_dragging() || state.dragged_fleet || !state.dragged_ground_units.empty()
+                || state.tray_moving || (state.ground_hud.pressed_object && state.map_input.box_end);
+            cursor.can_grab = !cursor.grabbing
+                && state.pointer_can_grab(viewport->get_mouse_position(), viewport->gui_get_hovered_control());
+            const auto size = viewport->get_visible_rect().size;
+            state.mouse_cursor->set_scale(ui::cursor_scale(static_cast<std::uint32_t>(std::max(0.0F, size.x)),
+                static_cast<std::uint32_t>(std::max(0.0F, size.y)))); // CU-03
+        }
         state.mouse_cursor->update(ui::battle_cursor(cursor), delta);
     }
     if (state.tactical) state.tactical->set_pointer_blocked(false);
@@ -1646,6 +1668,18 @@ std::optional<int> GalacticMode::process(const double delta) {
             auto dialog = galactic_view::live_battle_dialog_view(frame,
                 sim::SeatId{state.galaxy->local.seat}, state.galaxy->local.player, state.acknowledged_battle_summary,
                 names, frame.tactical_available, state.presented_conflict.get());
+            // WST-123: with no battle to show, a story land mission waiting for its Begin shows the land banner with its one
+            // button; Begin plays the mission as won.
+            if (dialog.phase == galactic_view::BattleDialogPhase::hidden && !frame.pending_conflict && !frame.conflict)
+                if (const auto land = state.game->pending_land_mission(); land && land->invader == state.galaxy->local.player) {
+                    dialog.conflict = land->request; dialog.story_land_request = land->request;
+                    dialog.phase = galactic_view::BattleDialogPhase::choice;
+                    dialog.pending_land = true; dialog.single_button = true;
+                    dialog.involved = true; dialog.local_invader = true; dialog.choice_ready = true;
+                    dialog.fight_allowed = true; dialog.tactical_available = true;
+                    dialog.planet = names.planet(land->planet);
+                    dialog.sides = {names.side(land->defender), names.side(land->invader)};
+                }
             if (dialog.phase == galactic_view::BattleDialogPhase::choice && !frame.tactical_refusal.empty()
                 && dialog.refusal.empty()) dialog.refusal = frame.tactical_refusal;
             state.battle_dialog->present(std::move(dialog));

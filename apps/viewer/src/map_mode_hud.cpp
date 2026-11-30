@@ -472,6 +472,10 @@ bool MapMode::State::build_hud(Node3D& host, const std::optional<std::string>& c
         hud->set_options_handler([this] { static_cast<void>(open_game_menu()); });
         if (battle) {
             TacticalHud* named = hud.get();
+            battle->set_grab_probe([named] {
+                const auto* production = named->production();
+                return production && production->pointer_can_grab();
+            });
             // #1923: while the loading screen shows, its own Begin button is the "begin" a hand reaches.
             battle->set_hud_point([named, this](const std::string& name) -> std::optional<std::array<float, 2>> {
                 if (name == "begin" && loading != nullptr && loading->shown()) {

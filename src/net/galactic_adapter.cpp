@@ -69,6 +69,7 @@ EAWR_GALACTIC_POLICY(InvasionAccept, human_wire); // the sending seat accepts it
 EAWR_GALACTIC_POLICY(StorySpeechDone, human_wire); // a seat's presentation reports the front story speech line finished (WST-109)
 EAWR_GALACTIC_POLICY(StoryBattleSpeechDone, human_wire); // the same for a story battle's own speech line (WST-121)
 EAWR_GALACTIC_POLICY(StoryEscape, human_wire); // Escape during a story battle's cinematic (WST-122)
+EAWR_GALACTIC_POLICY(StoryLandMissionBegin, human_wire); // Begin on a story land mission's banner (WST-123)
 #undef EAWR_GALACTIC_POLICY
 
 void put(Bytes& bytes, std::uint64_t value, unsigned width) {

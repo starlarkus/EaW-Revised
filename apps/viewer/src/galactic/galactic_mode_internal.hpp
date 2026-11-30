@@ -1,4 +1,5 @@
 #pragma once
+#include "tutorial_arrows.hpp"
 #include "galactic_memory.hpp"
 #include "../diag_hub_host.hpp"
 #include "../camera_pointer_hold.hpp"
@@ -693,6 +694,7 @@ struct GalacticMode::State final {
     void update_fleet_badges(galactic_view::ObjectId planet, godot::Vector2 anchor, float scale, float alpha);
     void rebuild_ground_badges();
     void attach_ground_stack_drag(godot::Control* control, galactic_view::ObjectId planet);
+    [[nodiscard]] bool pointer_can_grab(godot::Vector2 point, const godot::Control* hovered) const;
     bool ground_stack_drop(godot::Vector2 point, bool submit);
     galactic_view::ObjectId dragged_ground_planet{};
     std::vector<galactic_view::ObjectId> dragged_ground_units;
@@ -900,6 +902,7 @@ struct GalacticMode::State final {
     [[nodiscard]] bool build_corruption_hud();
     void update_corruption_hud();
     void service_corruption_encyclopedia(const godot::Control* pointer, double elapsed);
+    void service_corruption_picture();
     void open_corruption_information(sim::galactic::PlanetId);
     void choose_corruption(unsigned slot);
     void close_corruption();
@@ -1451,6 +1454,11 @@ struct GalacticMode::State final {
     galactic_view::CommandPresses command_presses; // the press path, and the (control, reason) pairs already warned about
     // #236: the local HUD state a story plot drives (flash, control lock, scroll lock); presentation only.
     void service_story_hud();
+    // WST-124: the tutorial cursor arrows and the planet points they hang from (projected this label pass).
+    TutorialArrowsState tutorial_arrows;
+    std::unordered_map<galactic_view::ObjectId, std::pair<godot::Vector2, std::uint64_t>> tutorial_planet_points;
+    bool apply_tutorial_cursor(const sim::galactic::story::ConsumerRequest& request);
+    void service_tutorial_arrows();
     galactic_view::StoryHudState story_hud;
     std::uint64_t story_hud_cursor{}, story_hud_ticks{};
     std::set<std::string> story_hud_reported;

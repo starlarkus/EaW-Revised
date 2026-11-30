@@ -48,7 +48,8 @@ inline constexpr std::uint16_t seat_admit = 19; // #7869: a human seat joins a l
 inline constexpr std::uint16_t story_speech_done = 20; // WST-109: a story speech line finished (provisional number, coordinator to confirm)
 inline constexpr std::uint16_t story_battle_speech_done = 21; // WST-121: a story battle's speech line finished (provisional number)
 inline constexpr std::uint16_t story_escape = 22; // WST-122: Escape during a story battle's cinematic (provisional number)
-inline constexpr std::uint16_t first_reserved = 23;
+inline constexpr std::uint16_t story_land_mission_begin = 23; // WST-123: Begin on a story land mission's banner (provisional number)
+inline constexpr std::uint16_t first_reserved = 24;
 inline constexpr std::uint16_t last_reserved = 61;
 inline constexpr std::uint16_t debug_set_planet_owner = 62;
 inline constexpr std::uint16_t debug_set_fleet_orbit = 63;
@@ -347,6 +348,12 @@ struct StoryEscape {
     EntityId conflict{};
     friend bool operator==(const StoryEscape&, const StoryEscape&) = default;
 };
+// WST-123: the player pressed Begin on the banner of a story game's land corruption mission (its host request); the
+// mission is played as won.
+struct StoryLandMissionBegin {
+    std::uint64_t request{};
+    friend bool operator==(const StoryLandMissionBegin&, const StoryLandMissionBegin&) = default;
+};
 
 struct PrepareBlackMarket {
     EntityId buyer{};
@@ -413,7 +420,7 @@ using CommandPayload =
         ProductionCommand, SellObject, SeatLeave, SeatRejoin, JoinBattleSide, RecheckOrbit, MoveFleet, LandFleet, BattleChoice, AutoResolveWithdraw, ObserverCommand,
         PrepareBlackMarket, BuyBlackMarket, PrepareGalacticAbility, ExecutePreparedAbility, CancelGalacticAbility,
         LaunchFromSurface, LaunchFleet, TransferSurface, SetFleetPathfinder, TransferFleetMembers, BattleSummaryAcknowledge, InvasionAccept, DeployGroundAbility, SetGroundLayout, LandUnits, GuiClick, CorruptionDialogOpened,
-        StorySpeechDone, StoryBattleSpeechDone, StoryEscape>;
+        StorySpeechDone, StoryBattleSpeechDone, StoryEscape, StoryLandMissionBegin>;
 
 struct CommandOrderKey {
     std::uint64_t tick{};

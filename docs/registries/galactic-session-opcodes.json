@@ -91,6 +91,10 @@
       "constant": "story_escape"
     },
     {
+      "opcode": 23,
+      "constant": "story_land_mission_begin"
+    },
+    {
       "opcode": 62,
       "constant": "debug_set_planet_owner"
     },
@@ -100,7 +104,7 @@
     }
   ],
   "reserved": {
-    "first": 23,
+    "first": 24,
     "last": 61
   }
 }

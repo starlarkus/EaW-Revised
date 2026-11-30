@@ -709,6 +709,12 @@ void BattleInput::cursor_frame(const LiveSessionView& live, const BattleCamera& 
     }
     input.placing = placing_.has_value();
     input.placement_valid = live.placement_valid();
+    input.can_grab = input.hud && grab_probe_ && grab_probe_();
+    if (const auto* viewport = host_->get_viewport()) { // CU-03
+        const auto size = viewport->get_visible_rect().size;
+        cursor_.set_scale(ui::cursor_scale(static_cast<std::uint32_t>(std::max(0.0F, size.x)),
+            static_cast<std::uint32_t>(std::max(0.0F, size.y))));
+    }
     const std::string_view id = beacon_targeting_ && !input.hud ? "POINTER_PLACE_BEACON" : ui::battle_cursor(input);
     const std::string_view hover = input.hud ? std::string_view("hud") : std::string_view(cursor_hover_);
     cursor_history_.record(live.shown_frames(), id, hover);

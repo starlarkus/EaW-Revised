@@ -258,8 +258,10 @@ core::Result<void> GameSession::Impl::apply_story_rewards(const unsigned depth) 
                 else if (record.reward_type == "LOAD_CAMPAIGN") declined = !campaign_switch_request(record); // WST-95: the host acts on it
                 else if (record.reward_type == "SCREEN_TEXT") declined = !story_text_request(record); // WST-48: the HUD shows the line
                 else if (record.reward_type == "FORCE_CLICK_GUI") declined = !force_click_request(record); // WST-75: the HUD owns the click
-                else if (record.reward_type == "FLASH_GUI" || record.reward_type == "LOCK_CONTROLS" || record.reward_type == "SCROLL_LOCK")
-                    declined = !story_hud_request(record); // WST-75: local HUD state, never simulation state
+                else if (record.reward_type == "FLASH_GUI" || record.reward_type == "LOCK_CONTROLS" || record.reward_type == "SCROLL_LOCK"
+                    || record.reward_type == "FLASH_PLANET_GUI" || record.reward_type == "FLASH_PRODUCTION_CHOICE"
+                    || record.reward_type == "HIDE_TUTORIAL_CURSOR")
+                    declined = !story_hud_request(record); // WST-75, WST-124: local HUD state, never simulation state
                 else if (!story_rewards || !executor) { record.outcome = "refused: no reward provider is bound"; declined = true; }
                 else {
                     world().note_native_output_published();
@@ -301,7 +303,7 @@ private:
 
 // WST-58: a triggered event with a Story_Dialog adds a holocron goal for the plot's owner. Whether the summary is
 // already open is the local renderer's fact, so quiet requests defer refresh versus flash to that local state.
-// WST-70 quiet advisor/history and mission-sound providers/sinks are not wired: see goals_policy_seam.
+// In the quiet branch the local presentation gives the advisor its own faction's transmission line and mission-added sound.
 void GameSession::Impl::apply_story_dialog(const galactic::story::Triggered& record) {
     namespace st = galactic::story;
     auto at = story_goals.try_emplace(record.owner, record.owner).first;
@@ -644,6 +646,23 @@ bool GameSession::Impl::story_hud_request(galactic::story::Triggered& record) {
         return text;
     };
     const auto first = [&](std::size_t slot) { return record.reward_params[slot].empty() ? std::string() : trimmed(record.reward_params[slot].front()); };
+    // WST-124: the tutorial cursor. FLASH_PLANET_GUI (1 planet type, 2 region keyword, 3 index, 4 label, 5 keep) and
+    // FLASH_PRODUCTION_CHOICE (1 object type, 2 label) put an arrow on a planet or a build button; HIDE_TUTORIAL_CURSOR
+    // (1 label, optional) takes one away.
+    if (record.reward_type == "FLASH_PLANET_GUI" || record.reward_type == "FLASH_PRODUCTION_CHOICE"
+        || record.reward_type == "HIDE_TUTORIAL_CURSOR") {
+        std::vector<std::string> parameters;
+        const std::size_t count = record.reward_type == "FLASH_PLANET_GUI" ? 5 : record.reward_type == "FLASH_PRODUCTION_CHOICE" ? 2 : 1;
+        for (std::size_t slot = 0; slot < count; ++slot) parameters.push_back(first(slot));
+        if ((record.reward_type == "FLASH_PLANET_GUI" && (parameters[0].empty() || parameters[1].empty()))
+            || (record.reward_type == "FLASH_PRODUCTION_CHOICE" && parameters[0].empty())) {
+            record.outcome = "refused: " + record.reward_type + " needs its target as its first parameters";
+            return false;
+        }
+        story_presentation.push_back({record.owner, st::ConsumerRequest{st::Consumer::gui, record.reward_type, std::move(parameters)}});
+        record.outcome = "applied";
+        return true;
+    }
     if (record.reward_type == "FLASH_GUI") {
         auto component = first(0);
         if (component.empty() || component.size() > galactic::max_gui_component_name) {
@@ -1241,7 +1260,19 @@ GameSession::GameSession(galactic::GalacticSession galaxy) : impl_(std::make_uni
         for (auto at = entries.first; at != entries.second; ++at)
             if (at->second.conflict.corruption_request == mission.request && at->second.conflict.corruption_mission)
                 return R::success(true); // the recorded tail owns admission and allocator reservation
-        if (!owner->corruption_mission_service || choice.mode != 2) return R::success(false); // the space mission builder seam; land choices take the timed route (WGCH-198)
+        // WST-123: a land mission in a story game waits behind its banner until Begin plays it as won (WST-116).
+        if (choice.mode == 1) {
+            if (!owner->story_engine || choice.script.empty() || owner->pending_land_mission) return R::success(false);
+            const auto snapshot = owner->world().snapshot();
+            const auto planet = std::find_if(snapshot->planets().begin(), snapshot->planets().end(),
+                [&](const auto& row) { return row.id == mission.planet; });
+            const auto faction = owner->story_factions.find(mission.player);
+            if (planet == snapshot->planets().end() || faction == owner->story_factions.end()) return R::success(false);
+            owner->pending_land_mission = PendingLandMission{mission.request, mission.planet, mission.player, planet->owner,
+                faction->second, choice.script};
+            return R::success(true);
+        }
+        if (!owner->corruption_mission_service || choice.mode != 2) return R::success(false); // the space mission builder seam
         auto built = owner->corruption_mission_service(*owner->world().snapshot(), mission, choice, owner->world().next_entity_id());
         if (!built) return R::failure(built.error());
         if (!built.value()) return R::success(false);
@@ -1261,8 +1292,12 @@ GameSession::GameSession(galactic::GalacticSession galaxy) : impl_(std::make_uni
             for (auto at = entries.first; at != entries.second; ++at)
                 if (at->second.conflict.corruption_request == *request && at->second.conflict.corruption_mission) return true;
         }
-        // Only the space mission seam is routed here; land is timed (WGCH-198). A mission the entry cannot build (an
-        // unprepared or refused map, a missing faction cap) takes the direct route instead (WGCH-199).
+        // WST-123: a story game's land mission waits for its Begin; one at a time, and only in a solo story game.
+        if (choice.mode == 1)
+            return owner->story_engine && !choice.script.empty() && !owner->pending_land_mission && invader && defender
+                && invader != defender && !owner->world().multiplayer() && owner->story_factions.contains(invader);
+        // A space mission the entry cannot build (an unprepared or refused map, a missing faction cap) takes the direct route
+        // instead (WGCH-199).
         // A battle needs two different sides: queue_conflict refuses a record whose invader is its defender (a stale
         // preparation against a planet the player has since taken), and that refusal is not one of the original's (#7466).
         if (!owner->corruption_mission_service || choice.mode != 2 || !invader || !defender || invader == defender
@@ -2032,6 +2067,9 @@ const galactic::story::Engine* GameSession::story_engine() const noexcept {
 }
 const galactic::story::SpeechQueue* GameSession::battle_story_speech() const noexcept {
     return impl_->child && impl_->child_story ? &impl_->child_story->engine().speech() : nullptr;
+}
+const GameSession::PendingLandMission* GameSession::pending_land_mission() const noexcept {
+    return impl_->pending_land_mission ? &*impl_->pending_land_mission : nullptr;
 }
 core::Result<void> GameSession::apply_story_plot(const galactic::story::PlotCommand& command) {
     return story_plot_applier()(command);

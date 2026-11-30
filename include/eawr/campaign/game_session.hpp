@@ -471,6 +471,8 @@ public:
     using StoryBattleService = std::function<core::Result<std::optional<RecordedAdmission>>(
         const sim::galactic::GalacticSnapshot&, const StoryBattleRequest&, sim::EntityId)>;
     void set_story_battle_service(StoryBattleService);
+    using PendingLandMission = campaign::PendingLandMission; // WST-123
+    [[nodiscard]] const PendingLandMission* pending_land_mission() const noexcept;
     // WST-45/55: what a story battle's child needs to run its mission plot: the plot link for Get_Story_Plot and the hook that
     // wraps the battle host's engine. None for a battle the session runs no plot for (no story, a multiplayer game, a plot
     // that is not loaded). Called when the child is made, fresh or restored.

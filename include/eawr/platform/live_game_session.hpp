@@ -531,6 +531,9 @@ public:
     // WST-121: the running story battle's own speech queue, played like the galactic one and reported line by line with
     // StoryBattleSpeechDone for its conflict; null without a story battle.
     [[nodiscard]] std::shared_ptr<const LiveBattleStorySpeech> battle_story_speech() const;
+    // WST-123: the story land mission waiting for its Begin (the presentation shows its banner and submits StoryLandMissionBegin);
+    // null when none waits. The same pointer comes back until it changes.
+    [[nodiscard]] std::shared_ptr<const campaign::PendingLandMission> pending_land_mission() const;
     // Returns a conflict-scoped feed. Stale feeds cannot start or command a later child.
     // Readiness belongs to the live pacer; it never enters GameSession's state or replay.
     [[nodiscard]] std::shared_ptr<TacticalFeed> battle_feed(sim::EntityId conflict, sim::galactic::SeatId seat);

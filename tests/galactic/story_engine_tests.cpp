@@ -1315,6 +1315,13 @@ void speech_in_the_session() {
         && escape_bytes.size() == 8 && gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_escape, escape_bytes) == std::optional(escape)
         && !gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_escape, std::vector<std::uint8_t>(8)),
         "WST-122: StoryEscape is a session command carrying the battle; battle zero is malformed");
+    const gc::CommandPayload begin = gc::StoryLandMissionBegin{9};
+    const auto begin_bytes = gc::encode_payload(begin);
+    expect(gc::layer_of(begin) == gc::CommandLayer::session && gc::opcode_of(begin) == gc::session_opcodes::story_land_mission_begin
+        && begin_bytes.size() == 8
+        && gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_land_mission_begin, begin_bytes) == std::optional(begin)
+        && !gc::decode_payload(gc::CommandLayer::session, gc::session_opcodes::story_land_mission_begin, std::vector<std::uint8_t>(8)),
+        "WST-123: StoryLandMissionBegin is a session command carrying the mission's request; request zero is malformed");
     const auto setup = session_setup();
     const auto ids = cp::game_identities(setup);
     const std::vector<st::PlotRecord> records{{1, "p1.xml"}};
@@ -1937,6 +1944,44 @@ void story_hud_requests() {
     for (const auto& digest : control_digests) expect(digest == control_digests.front(), "1/2/4/8 workers keep equal digests in the control run");
 }
 
+// WST-124: FLASH_PLANET_GUI, FLASH_PRODUCTION_CHOICE and HIDE_TUTORIAL_CURSOR become cursor requests for the plot owner's
+// seat with their positional parameters (trimmed, absent ones empty); one without its target is refused by name.
+void story_tutorial_cursor_requests() {
+    const auto note = [](const char* name, const char* trigger, const char* reward, std::vector<std::vector<std::string>> params) {
+        auto e = make(name, "STORY_CLICK_GUI", {trigger}); e.perpetual = true; e.reward_type = reward;
+        for (std::size_t slot = 0; slot < params.size(); ++slot) e.reward_params[slot] = std::move(params[slot]);
+        return e;
+    };
+    const std::vector<st::SubPlotDef> plots{sub("H.xml", 1, {
+        note("PLANET", "b_a", "FLASH_PLANET_GUI", {{" Honoghr_Story "}, {"FLASH_TROOPS"}, {}, {"tag"}, {"1"}}),
+        note("PLANET_BAD", "b_b", "FLASH_PLANET_GUI", {{"Honoghr_Story"}}),
+        note("BUILD", "b_c", "FLASH_PRODUCTION_CHOICE", {{"Underworld_Saboteur_Team"}}),
+        note("HIDE", "b_d", "HIDE_TUTORIAL_CURSOR", {}),
+        note("HIDE_TAG", "b_e", "HIDE_TUTORIAL_CURSOR", {{"tag"}})})};
+    eawr::platform::ThreadWorkerAdapter executor(1);
+    auto game = take(eawr::campaign::GameSession::create(session_setup()));
+    take(game.install_story({}, {{1, "h.xml"}}, plots));
+    std::uint64_t sequence{};
+    std::vector<std::string> seen, outcomes;
+    for (const char* control : {"b_a", "b_b", "b_c", "b_d", "b_e"}) {
+        take(game.submit(gc::GameCommand{{game.completed_tick(), {1}, ++sequence}, gc::GuiClick{control}}));
+        const auto tick = take(game.step(executor));
+        for (const auto& row : tick.story_presentation) {
+            const auto* request = std::get_if<st::ConsumerRequest>(&row.payload);
+            if (!request || row.owner != 1 || request->consumer != st::Consumer::gui) continue;
+            std::string text = request->reward_name;
+            for (const auto& p : request->parameters) text += ":" + p;
+            seen.push_back(std::move(text));
+        }
+        for (const auto& row : tick.story_triggers) outcomes.push_back(row.outcome);
+    }
+    expect(seen == (std::vector<std::string>{"FLASH_PLANET_GUI:Honoghr_Story:FLASH_TROOPS::tag:1",
+        "FLASH_PRODUCTION_CHOICE:Underworld_Saboteur_Team:", "HIDE_TUTORIAL_CURSOR:", "HIDE_TUTORIAL_CURSOR:tag"}),
+        "the cursor rewards reach the plot owner's seat with every positional parameter");
+    expect(outcomes.size() == 5 && outcomes[1].starts_with("refused: FLASH_PLANET_GUI needs its target"),
+        "a planet flash without its region is refused by name and the match goes on");
+}
+
 // #236 review: a lock never outlives its plot. The plot that set LOCK_CONTROLS and SCROLL_LOCK is suspended; the seat gets
 // both releases once. An explicit unlock clears the claim, so a later plot end publishes nothing for it.
 void story_lock_release() {
@@ -2149,7 +2194,7 @@ int case_galactic_story_engine_tests(int argc, char** argv) {
         loader(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
         campaign_story_routes(argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::path("story-engine"));
         battle_events(); battle_perpetual_and_classes(); conquest_events(); loss_events(); counters_save_and_digest(); counter_restart_after_lua_edit(); travel_events(); move_events(); hero_moves_per_arrival(); hero_defeat_events(); construct_events();
-        session(); counters_in_the_game_checkpoint(); speech_queue(); speech_in_the_session(); text_and_corruption_events(); victory_and_forced_triggers(); holocron_goals(); forced_clicks(); story_pause_toggle(); story_hud_requests(); story_lock_release(); story_objectives(); story_goal_rewards(); click_every_control(); session_rewards(); published_story_fault();
+        session(); counters_in_the_game_checkpoint(); speech_queue(); speech_in_the_session(); text_and_corruption_events(); victory_and_forced_triggers(); holocron_goals(); forced_clicks(); story_pause_toggle(); story_hud_requests(); story_tutorial_cursor_requests(); story_lock_release(); story_objectives(); story_goal_rewards(); click_every_control(); session_rewards(); published_story_fault();
     } catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
     return galactic_test::failures ? 1 : 0;
 }

@@ -18,6 +18,8 @@ class BattleCursor final {
 public:
     ~BattleCursor();
     void prepare(const vfs::Vfs& filesystem);
+    // CU-03: the art scale for the next update (ui::cursor_scale of the viewport); a change re-installs the pointer.
+    void set_scale(double scale);
     void update(std::string_view id, double delta);
     void suspend();
     void write_report(std::ostream& output) const;
@@ -28,13 +30,20 @@ private:
         data::ui::CursorDefinition definition;
         std::vector<godot::Ref<godot::Image>> images;
         std::vector<godot::Ref<godot::ImageTexture>> textures;
+        // The frames at `scaled_for` (the art itself at 1), made when the pointer is first shown at that scale.
+        std::vector<godot::Ref<godot::Image>> scaled_images;
+        std::vector<godot::Ref<godot::ImageTexture>> scaled_textures;
+        godot::Vector2 scaled_hot;
+        double scaled_for{};
     };
+    void rescale(Pointer& pointer) const;
     std::map<std::string, Pointer, std::less<>> pointers_;
     const Pointer* active_{};
     std::vector<std::string> problems_;
     std::string id_;
     std::size_t frame_{};
     double elapsed_{};
+    double scale_{1.0};
     bool installed_{};
     std::uint64_t system_restores_{};
     godot::CanvasLayer* capture_layer_{};

@@ -3,8 +3,10 @@
 #include "ui/input_routing.hpp"
 #include "fleet_drag.hpp"
 #include "fleet_member_placement.hpp"
+#include "land_tray_hud.hpp"
 #include "eawr/presentation/ui/fleet_pathfinder.hpp"
 #include "ui/tactical_hud_internal.hpp"
+#include <godot_cpp/classes/base_button.hpp>
 #include <godot_cpp/classes/input.hpp>
 #include <godot_cpp/classes/canvas_item_material.hpp>
 #include <godot_cpp/classes/image.hpp>
@@ -53,6 +55,7 @@ void GalacticMode::State::attach_fleet_drag(Control* control, const std::string&
     const bool should_ghost = authored && authored->flag(data::ui::Field::should_ghost);
     const bool base_only = authored && authored->flag(data::ui::Field::ghost_base_only);
     const bool drag_back = authored && authored->flag(data::ui::Field::drag_back);
+    drag->set_grabbable(authored && authored->flag(data::ui::Field::drag_and_drop));
     drag->right_action([this, identity, component](Vector2 point) {
         const auto picked = identity();
         if (component.ends_with("_0000")) {
@@ -141,6 +144,8 @@ void GalacticMode::State::attach_fleet_drag(Control* control, const std::string&
 void GalacticMode::State::attach_ground_stack_drag(Control* control, const galactic_view::ObjectId planet) {
     auto* drag = memnew(EawrFleetDrag); control->add_child(drag);
     drag->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+    const auto* authored = command_catalog.find("g_planet_land_forces");
+    drag->set_grabbable(authored && authored->flag(data::ui::Field::drag_and_drop));
     drag->source([this, control, planet](Vector2 start) -> std::optional<std::uint64_t> {
         if (!allowed(*this) || !fleet_drag_receiver || !control->is_visible_in_tree()
             || static_cast<EawrHudButton*>(control)->is_disabled()
@@ -744,5 +749,34 @@ bool GalacticMode::State::fleet_drop(std::uint64_t id, Vector2 point, bool submi
     ++fleet_drag_orders; last_fleet_drag_kind = intent->kind;
     last_fleet_drag_source = id; last_fleet_drag_target = intent->target; last_fleet_drag_destination = intent->planet;
     return true;
+}
+} // namespace eawr::presentation::godot_backend
+
+namespace eawr::presentation::godot_backend {
+// CU-13: the original shows the open hand over a shown, enabled command-bar control authored Drag_And_Drop: a planet's
+// fleet and ground icons, the fleet panel's cards and cells, the planet's unit pads and the land tray's slots.
+bool GalacticMode::State::pointer_can_grab(const Vector2 point, const Control* hovered) const {
+    if (const auto* drag = Object::cast_to<EawrFleetDrag>(hovered); drag && drag->grabbable()) {
+        const auto* source = Object::cast_to<BaseButton>(drag->get_parent());
+        return source && source->is_visible_in_tree() && !source->is_disabled();
+    }
+    const auto authored = [this](const std::string& name) {
+        const auto* component = command_catalog.find(name);
+        return component && component->flag(data::ui::Field::drag_and_drop);
+    };
+    if (ground_hud.input && hovered == ground_hud.input && fleet_organize && fleet_organize->is_visible_in_tree()) {
+        for (const auto& widget : ground_hud.widgets) {
+            const auto name = "Pad_" + (widget.id < 10 ? std::string("0") : std::string{}) + std::to_string(widget.id);
+            const auto button = ground_hud.buttons.find(name);
+            if (button != ground_hud.buttons.end() && widget.enabled && widget.object && widget.visible
+                && button->second->get_global_rect().has_point(point)) return authored(name);
+        }
+    }
+    for (std::size_t slot = 0; slot < land_fleet_buttons.size(); ++slot) {
+        const auto* button = land_fleet_buttons[slot];
+        if (button && slot < land_tray_shown.size() && button->is_visible_in_tree() && !button->is_disabled()
+            && button->get_global_rect().has_point(point)) return authored(galactic_view::land_tray_slot_name(slot));
+    }
+    return false;
 }
 } // namespace eawr::presentation::godot_backend

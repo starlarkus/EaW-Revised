@@ -255,7 +255,7 @@ bool GalacticSaveControls::accept_loaded(std::unique_ptr<platform::PreparedLiveR
     restored_child_tick_ = first.battle ? first.battle->completed_tick() : 0;
     observe_world_selection();
     state_.release_battle_presentation(); state_.game->stop(); state_.game = std::move(started).value();
-    if (state_.story_text) state_.story_text->reset(); if (state_.story_summary) state_.story_summary->reset(); state_.story_hud = {}; state_.story_hud_cursor = 0; state_.story_hud_ticks = 0; state_.story_hud_reported.clear(); // a load recreates no story lock or flash
+    if (state_.story_text) state_.story_text->reset(); if (state_.story_summary) state_.story_summary->reset(); state_.story_hud = {}; state_.story_hud_cursor = 0; state_.tutorial_arrows.arrows.clear(); state_.tutorial_planet_points.clear(); state_.story_hud_ticks = 0; state_.story_hud_reported.clear(); // a load recreates no story lock or flash
     state_.owner_lifetime = state_.game->lifetime(); galaxy_pause_ = false; paused_child_ = 0;
     const auto held_summary = first.summary_hold;
     if (held_summary && hints.acknowledgement.contains(held_summary))

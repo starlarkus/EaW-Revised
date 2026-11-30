@@ -77,6 +77,7 @@ public:
     StoryBattleService story_battle_service;
     std::optional<StoryBattleRequest> pending_story_battle; // WST-50: queued by the next step's conflict tail; saved (a tail)
     bool pending_battle_end{}; // WST-114: a skipped battle-end screen closes at the next story service, after its flag poll; saved
+    std::optional<PendingLandMission> pending_land_mission; // WST-123: waiting for its Begin; saved (a tail)
     std::shared_ptr<StoryBattleRuntime> child_story; // the plot of the story battle child, made with the child
     std::vector<GameStoryNotice> story_notices; // current publication only, never saved/hashed
     core::Result<void> story_notice(GameStoryNotice notice);

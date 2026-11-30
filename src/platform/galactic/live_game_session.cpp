@@ -1188,6 +1188,11 @@ public:
         if (!battle || !conflict) battle_story_speech_.reset();
         else if (!battle_story_speech_ || battle_story_speech_->conflict != conflict->id || battle_story_speech_->queue != *battle)
             battle_story_speech_ = std::make_shared<const LiveBattleStorySpeech>(LiveBattleStorySpeech{conflict->id, *battle});
+        // WST-123: the land mission waiting for its Begin.
+        const auto* land = session_ ? session_->pending_land_mission() : nullptr;
+        if (!land) pending_land_mission_.reset();
+        else if (!pending_land_mission_ || *pending_land_mission_ != *land)
+            pending_land_mission_ = std::make_shared<const campaign::PendingLandMission>(*land);
         const auto* engine = session_ ? session_->story_engine() : nullptr;
         if (!engine) { story_speech_.reset(); return; }
         if (!story_speech_ || *story_speech_ != engine->speech())
@@ -2225,6 +2230,7 @@ public:
     // WST-108..110: the story's speech lines as of the last step, replaced only when they change; guarded by mutex_.
     std::shared_ptr<const sim::galactic::story::SpeechQueue> story_speech_;
     std::shared_ptr<const LiveBattleStorySpeech> battle_story_speech_;
+    std::shared_ptr<const campaign::PendingLandMission> pending_land_mission_; // WST-123, guarded by mutex_
     std::vector<galactic::GalacticFeedbackNotice> pending_feedback_; // simulation thread only
     GalacticApproachThrottle approach_throttle_;
     std::map<galactic::PlanetId, galactic::PlayerId> published_owners_;
@@ -2969,6 +2975,10 @@ std::shared_ptr<const sim::galactic::story::SpeechQueue> LiveGameSession::story_
 std::shared_ptr<const LiveBattleStorySpeech> LiveGameSession::battle_story_speech() const {
     const std::lock_guard lock(impl_->mutex_);
     return impl_->battle_story_speech_;
+}
+std::shared_ptr<const campaign::PendingLandMission> LiveGameSession::pending_land_mission() const {
+    const std::lock_guard lock(impl_->mutex_);
+    return impl_->pending_land_mission_;
 }
 std::uint64_t LiveGameSession::completed_tick() const { return frame().session_tick; }
 

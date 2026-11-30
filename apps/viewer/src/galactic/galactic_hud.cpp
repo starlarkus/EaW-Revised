@@ -201,6 +201,7 @@ void GalacticMode::State::update_hud() {
     service_story_text(*this);
     service_forced_clicks();
     service_story_hud();
+    service_tutorial_arrows(); // WST-124
     { const auto measured = measure_frame(FramePhase::hud_commands); update_command_bar(); }
     if (!build_tray) build_tray = std::make_unique<GalacticBuildTray>();
     build_tray->service(*this);
@@ -604,6 +605,7 @@ void GalacticMode::State::update_planet_labels() {
         const Vector2 projected = anchor;
         auto& record = planet_label_records[planet->id];
         record.pass = planet_label_pass;
+        tutorial_planet_points[planet->id] = {projected, planet_label_pass}; // WST-124
         position_destruction_hud(planet->id, anchor, ui_scale, alpha);
         const PlanetLabelKey key{{anchor.x, anchor.y}, ui_scale, alpha, planet_label_generation,
             observation == hud_facts.end() ? std::uint64_t{0} : galactic_view::label_placement_digest(observation->second),
@@ -2062,6 +2064,7 @@ void GalacticMode::State::service_story_hud() {
     for (const auto& row : published.events) {
         story_hud_cursor = row.cursor;
         const auto* request = std::get_if<sim::galactic::story::ConsumerRequest>(&row.event.payload);
+        if (request && request->consumer == sim::galactic::story::Consumer::gui && apply_tutorial_cursor(*request)) continue;
         if (!request || !story_hud.apply(*request)) continue;
         if (request->reward_name != "FLASH_GUI" || find_command_button(command_buttons, request->parameters.front())) continue;
         if (!story_hud_reported.insert(request->parameters.front()).second) continue;
@@ -2366,6 +2369,7 @@ void GalacticMode::State::service_encyclopedia() {
     const galactic_view::QueueComponent* hovered_queue = nullptr;
     const auto* pointer = hud->get_viewport()->gui_get_hovered_control();
     if (corruption_menu.blocker && corruption_menu.blocker->is_visible_in_tree()) {
+        service_corruption_picture(); // WGCH-217
         service_corruption_encyclopedia(pointer, elapsed); // WGCH-216
         return;
     }

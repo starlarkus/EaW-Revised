@@ -271,14 +271,15 @@ void WorldUiView::draw_identity(const Frame& frame, const RID canvas_item, const
         : frame.live->owner_ui_colour(owner).value_or(ui::Rgb{255, 255, 255});
     identity_geometry_.push_back({entity, screen, aligned_frame, aligned_inner, tint, owner});
     const Rect2 frame_rect(aligned_frame.x, aligned_frame.y, aligned_frame.width, aligned_frame.height);
+    // WSU-31: the owner's colour tints the frame and the icon in it alike (the button's colour reaches every quad).
+    const Color quad_tint = selected || hovered ? Color(1, 1, 1, 1) : colour(tint);
     if (art_texture(frame_name).is_valid()) {
-        rendering->canvas_item_add_texture_rect_region(canvas_item, frame_rect, art_texture(frame_name), *frame_region,
-                                                       selected || hovered ? Color(1, 1, 1, 1) : colour(tint));
+        rendering->canvas_item_add_texture_rect_region(canvas_item, frame_rect, art_texture(frame_name), *frame_region, quad_tint);
         identity_quads_.push_back({"frame", frame_name, {frame_rect.position.x, frame_rect.position.y,
             frame_rect.size.x, frame_rect.size.y}});
         if (icon_region) rendering->canvas_item_add_texture_rect_region(canvas_item,
             Rect2(aligned_inner.x, aligned_inner.y, aligned_inner.width, aligned_inner.height),
-            art_texture(type.icon.empty() ? identity_fallback_icon_ : type.icon), *icon_region);
+            art_texture(type.icon.empty() ? identity_fallback_icon_ : type.icon), *icon_region, quad_tint);
     }
     draw_identity_bar(canvas_item, {x, y}, fraction, ui_scale);
     icons_.push_back({entity, battle::type_id(type.name), owner == frame.live->local_player() && frame.live->can_control(entity), hostile,

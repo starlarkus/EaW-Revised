@@ -99,7 +99,7 @@ OWNER_EXCLUSIONS = {
         "unhealthy or reconstruction-only state cannot reach a save barrier": "failure reconstructing_native_notices restoring_child",
         "the running step's executor, set only inside a step (#683)": "executor",
         "battle notices queued for the AI side; the service step drains them, so the inbox is empty at every save barrier": "battle_inbox",
-        "WST-50/114: the pending story battle and the skipped battle-end screen, saved in the story tails of the game owner (after the speech queue)": "pending_battle_end pending_story_battle",
+        "WST-50/114/123: the pending story battle, the skipped battle-end screen and the queued story land mission, saved in the story tails of the game owner (after the speech queue)": "pending_battle_end pending_land_mission pending_story_battle",
         "the story battle child's plot runtime, rebuilt with the child (fresh or restored); its state is saved by the child's script engine": "child_story",
     },
     "eawr::campaign::GameSession::Impl::TimelinePublication": {

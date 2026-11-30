@@ -113,6 +113,8 @@ struct BattleDialogView {
     // the whole seconds left. The two buttons of the pending shell join them.
     bool join{}, join_allowed{};
     std::array<BattleDialogSide, 2> join_sides;
+    // WST-123: the banner of a story land mission waiting for its Begin: its host request (`conflict` holds the same value).
+    std::uint64_t story_land_request{};
     friend bool operator==(const BattleDialogView&, const BattleDialogView&) = default;
 };
 
