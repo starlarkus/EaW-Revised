@@ -15,6 +15,7 @@
 #include "eawr/data/tag_trace.hpp"
 #include "eawr/scene/scene.hpp"
 #include "eawr/scene/model_prefetch.hpp"
+#include "eawr/units/population.hpp"
 #include "eawr/units/simulation_model.hpp"
 #include "eawr/skirmish/ai.hpp"
 #include "eawr/sim/tactical/session.hpp"
@@ -1387,6 +1388,20 @@ core::Result<ResolvedConflictEntry> StockSpaceEntry::resolve(const ConflictRecor
         && std::any_of(entry.value().conflict.forces.begin(), entry.value().conflict.forces.end(), [&](const auto& rider) {
             return rider.role == ForceRole::rider && rider.carrier == force.id;
         })) registered.push_back(force.id);
+    // WGT-126: a squadron the battle's map places for a side with an account is replaced by its craft at load, and they count
+    // toward that side's population (the squadron's value, shared by its craft); a ship the map places counts nothing.
+    const auto& accounts = entry.value().conflict.tactical.campaign->players;
+    const auto& setup_units = entry.value().conflict.tactical.units;
+    for (const auto& unit : entry.value().start.units) {
+        if (unit.role != battle::UnitRole::map_object) continue;
+        if (std::none_of(accounts.begin(), accounts.end(), [&](const auto& row) { return row.player == unit.state.owner; })) continue;
+        const auto type = std::find_if(raw.units.begin(), raw.units.end(),
+            [&](const auto& row) { return battle::type_id(row.id) == unit.state.type_id; });
+        if (type == raw.units.end() || type->members.empty()
+            || units::population_in_space(type->production.population_value, type->production.space_override_population_value) == 0U) continue;
+        if (std::any_of(setup_units.begin(), setup_units.end(), [&](const auto& row) { return row.entity_id == unit.state.entity_id; }))
+            registered.push_back(unit.state.entity_id);
+    }
     std::sort(registered.begin(), registered.end());
     registered.erase(std::unique(registered.begin(), registered.end()), registered.end());
     // The final record includes only upgrades that found a holder. Derive its
@@ -1532,6 +1547,10 @@ core::Result<script::foc::PreparedAiSession> StockSpaceEntry::prepare_ai(const C
         const auto slot = std::find_if(record.tactical.skirmish->slots.begin(), record.tactical.skirmish->slots.end(), [&](const auto& row) { return row.player == player.player_id; });
         p.lobby = slot != record.tactical.skirmish->slots.end(); p.human = p.lobby && slot->human;
         if (p.lobby && !p.human) p.difficulty = slot->difficulty;
+        // WGT-124: a story battle's other sides (WST-120) hold no slot but keep the AI player their galactic player holds.
+        if (!p.lobby)
+            if (const auto type = impl_->battle_ai_types.find(player.player_id); type != impl_->battle_ai_types.end())
+                p.ai_player_type = type->second;
         if (record.tactical.controllers && p.lobby) {
             // Prepare a dormant, authored fallback for opt-in sides. Completed
             // child policy admits its service only after the last human leaves.

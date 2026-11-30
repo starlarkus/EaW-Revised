@@ -899,6 +899,7 @@ struct GalacticMode::State final {
     void show_corruption_hovercard(sim::galactic::PlanetId);
     [[nodiscard]] bool build_corruption_hud();
     void update_corruption_hud();
+    void service_corruption_encyclopedia(const godot::Control* pointer, double elapsed);
     void open_corruption_information(sim::galactic::PlanetId);
     void choose_corruption(unsigned slot);
     void close_corruption();

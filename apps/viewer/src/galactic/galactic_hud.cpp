@@ -2365,6 +2365,11 @@ void GalacticMode::State::service_encyclopedia() {
     const galactic_view::BuildChoiceComponent* hovered_choice = nullptr;
     const galactic_view::QueueComponent* hovered_queue = nullptr;
     const auto* pointer = hud->get_viewport()->gui_get_hovered_control();
+    if (corruption_menu.blocker && corruption_menu.blocker->is_visible_in_tree()) {
+        service_corruption_encyclopedia(pointer, elapsed); // WGCH-216
+        return;
+    }
+    if (encyclopedia_panel->get_z_index() != 9) encyclopedia_panel->set_z_index(9);
     // GHUD-S95/S96: a separate identity keeps the selected planet's bonus
     // encyclopedia out of the production type/price namespace.
     constexpr std::uint64_t planet_bonus_identity = std::uint64_t{1} << 63;

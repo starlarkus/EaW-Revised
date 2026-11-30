@@ -1006,6 +1006,11 @@ void story_walk(bool tiny, bool play = false) {
                     && container->owner != 0 && walk.type_name(container->type_id).find("Squadron") != std::string::npos)
                     ++flights;
             expect(flights >= 14, "WGT-125: the piracy mission's placed squadrons start with their craft");
+            // WGT-126: and they count toward the player's population, as in the original (14 of 25 at the start).
+            std::uint32_t population = 0;
+            if (const auto view = battle->snapshot())
+                for (const auto& row : view->economy()) if (row.player == walk.player) population = row.population;
+            expect(population == 14, "WGT-126: the placed squadrons count 14 population (" + std::to_string(population) + ")");
         }
         walk.until([&] { return walk.battle_ticks > 3600 || walk.game.battle() == nullptr; }, 5000, "two minutes of the piracy mission");
         // WGT-124: the Pirates run the AI player the story campaign gives them (`None`), whose freestore finds its targets.

@@ -17,9 +17,12 @@ struct CorruptionHudState {
     godot::Control* blocker{};
     std::map<std::string, godot::Label*> labels;
     std::map<std::string, EawrHudButton*> icons;
-    std::map<std::string, godot::TextureRect*> satisfaction;
     std::map<sim::galactic::corruption_actions::Id, std::string> briefing_keys;
-    std::array<std::string, 2> satisfaction_textures;
+    std::array<std::string, 2> satisfaction_textures; // the information hover card's complete/incomplete markers (WGCI-3)
+    // WGCH-216: the choice whose encyclopedia entry the popup holds, and the menu it was built from.
+    unsigned encyclopedia_slot{};
+    std::shared_ptr<const sim::galactic::GalacticSnapshot> encyclopedia_publication;
+    std::uint32_t encyclopedia_width{}, encyclopedia_height{};
     std::array<EawrHudButton*, 3> choices{};
     EawrHudButton* close{};
     std::array<std::vector<std::string>, 5> display;
