@@ -703,6 +703,7 @@ public:
     void append_canonical_squadron_orders_state(std::vector<std::uint8_t>& bytes,
         std::span<const std::vector<std::uint8_t>> encoded = {}) const;
     void append_canonical_attack_paths_state(std::vector<std::uint8_t>& bytes) const;
+    void append_canonical_squadron_group_orders_state(std::vector<std::uint8_t>& bytes) const;
     void append_canonical_hangars_state(std::vector<std::uint8_t>& bytes) const;
     void append_canonical_collection_state(std::vector<std::uint8_t>& bytes,
         std::span<const std::vector<std::uint8_t>> encoded = {}) const;

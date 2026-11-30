@@ -29,6 +29,7 @@ inline constexpr std::array<std::uint8_t, 4> sighting_tag{'S', 'E', 'E', 'N'}; /
 inline constexpr std::array<std::uint8_t, 4> craft_tag{'C', 'R', 'F', 'T'};
 inline constexpr std::array<std::uint8_t, 4> squadron_state_tag{'S', 'Q', 'S', 'T'};
 inline constexpr std::array<std::uint8_t, 4> squadron_attack_path_tag{'S', 'Q', 'A', 'P'};
+inline constexpr std::array<std::uint8_t, 4> squadron_group_order_tag{'S', 'Q', 'G', 'O'}; // FM-28
 inline constexpr std::array<std::uint8_t, 4> hangar_tag{'H', 'N', 'G', 'R'};
 // WU-37: independent object and team birth marks; only while any is marked.
 inline constexpr std::array<std::uint8_t, 4> garrison_tag{'G', 'R', 'S', 'N'};

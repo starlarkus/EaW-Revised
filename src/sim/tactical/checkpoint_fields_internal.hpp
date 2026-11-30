@@ -486,9 +486,16 @@ template <> struct Fields<SquadronLane> {
     }
 };
 
+template <> struct Fields<SquadronGroupOrder> {
+    template <class A, class T> static void apply(A& a, T& v) {
+        a(v.attack, v.destination, v.target, v.hardpoint);
+    }
+};
+
 template <> struct Fields<SquadronState> {
     template <class A, class T> static void apply(A& a, T& v) {
         a(v.container, v.squadron_type, v.spawner, v.entry, v.roster, v.mode, v.escorted, v.anchor, v.target, v.target_hardpoint, v.next_scan_frame, v.move_origin, v.approach, v.diversion, v.cell, v.joined, v.idle_cell, v.lane, v.formation, v.garrison_unit, v.attack_path);
+        if (a.squadron_group_orders) a(v.group_order);
     }
 };
 

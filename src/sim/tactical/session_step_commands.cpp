@@ -1087,6 +1087,8 @@ core::Result<void> session_detail::Tick::commands() {
         std::vector<EntityId> group;
         // FO-07 (#552): the squadrons the command sends flying to a point, in command order.
         std::vector<EntityId> squadron_group;
+        // FM-28: the units that took the command's order, in command order.
+        std::vector<EntityId> accepted;
         for (const auto unit_id : command.units) {
             auto reason = command_reason;
             const auto unit = staged.find(unit_id);
@@ -1164,9 +1166,61 @@ core::Result<void> session_detail::Tick::commands() {
             if (damage == nullptr) {
                 if (auto applied = command_orders.apply(command, selected_units, unit_id, unit->second,
                     approach, waypoint_resume, attack_assignment_allowed, group, squadron_group); !applied) return applied;
+                accepted.push_back(unit_id);
                 continue;
             }
             if (auto applied = lanes.scripted_damage(command, damage, unit_id, profile); !applied) return applied;
+        }
+        // FM-28 (debug build): a move or an attack of a group that holds ships as well as squadrons first sends each squadron
+        // to escort the group's ship nearest it (never the attack target); the squadron takes the group's order once that
+        // ship has stopped (the squadron movement step). A squadron so sent leaves the FO-07 spread.
+        if (damage == nullptr && !accepted.empty() && craft_prep_ && craft_prep_->minds && craft_prep_->craft_squadron) {
+            const auto* move = std::get_if<MovePayload>(&command.payload);
+            const auto* attack = std::get_if<AttackPayload>(&command.payload);
+            if ((move != nullptr && !move->append) || (attack != nullptr && attack_assignment_allowed)) {
+                auto& minds = craft_prep_->minds.value();
+                const auto& membership = craft_prep_->craft_squadron.value();
+                const auto team_of = [&](const EntityId id) {
+                    const auto member = membership.find(id);
+                    return member != membership.end() ? member->second : id;
+                };
+                const EntityId excluded = attack != nullptr ? team_of(attack->target) : invalid_entity_id;
+                std::vector<EntityId> ships;
+                for (const auto id : accepted) {
+                    if (minds.find(id) != minds.end() || membership.find(id) != membership.end() || id == excluded) continue;
+                    const auto ship = staged.find(id);
+                    if (ship == staged.end() || impl_->motion.find(ship->second.state.type_id) == nullptr) continue;
+                    const auto* footprint = tracked_footprint(impl_->motion, ship->second.state.type_id);
+                    if (footprint != nullptr && dynamic_layer_index(footprint->layer)) ships.push_back(id);
+                }
+                if (!ships.empty()) {
+                    for (const auto id : accepted) {
+                        const auto mind = minds.find(id);
+                        const auto team = staged.find(id);
+                        if (mind == minds.end() || team == staged.end()) continue;
+                        // The nearest ship to the squadron, by exact squared 3D distance; command order on a tie.
+                        EntityId escort = invalid_entity_id;
+                        math::detail::UInt192 best{};
+                        for (const auto ship_id : ships) {
+                            const auto& a = team->second.state.position;
+                            const auto& b = staged.at(ship_id).state.position;
+                            math::detail::UInt192 total = math::detail::from_u64(0);
+                            for (const auto [p, q] : {std::pair{a.x, b.x}, std::pair{a.y, b.y}, std::pair{a.z, b.z}}) {
+                                const auto magnitude = math::detail::unsigned_magnitude(p.raw() - q.raw());
+                                static_cast<void>(math::detail::add_magnitude(total, math::detail::multiply_u64(magnitude, magnitude)));
+                            }
+                            if (escort == invalid_entity_id || math::detail::compare(total, best) < 0) { escort = ship_id; best = total; }
+                        }
+                        auto& state = minds.at(mind->first);
+                        SquadronGroupOrder order;
+                        if (attack != nullptr) { order.attack = true; order.target = team_of(attack->target); order.hardpoint = attack->hardpoint; }
+                        else order.destination = move->destination;
+                        apply_squadron_order(state, GuardPayload{{}, escort}, team->second.state.position, impl_->motion.squadrons);
+                        state.group_order = order;
+                        std::erase(squadron_group, id);
+                    }
+                }
+            }
         }
         if (!squadron_group.empty()) {
             if (auto spread = lanes.spread_squadrons(squadron_group); !spread) {

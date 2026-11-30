@@ -280,6 +280,21 @@ scale does not depend on live depletion or the size of the final chunk.
   to a vertical rotation's projected forward axis as well. This prevents an undefined planar
   angle from aborting the session; a retail rotation read-back has not been traced.
   Nonzero directions retain the existing angle result.
+- **FM-28** (debug build: the space movement coordinator's order issue, its guard-target choice and
+  the formation's escort finish; retail capture, Underworld Mandalore piracy) A move or an attack
+  that a group with ships as well as squadrons takes does not send the squadrons off on their own.
+  Each squadron is first sent to escort (a guard order) the group's ship nearest it, by squared 3D
+  distance from the squadron, never the attack's target; the group's order waits behind that
+  escort. When the escorted ship has stopped (it no longer follows a path and no planned start is
+  waiting) or is gone, the squadron takes the group's order: the move to the point, or the attack
+  on its target (a stop where it is when that target is gone). A group without a ship, a queued
+  (appended) move and every other order keep their ordinary handling; any new order replaces the
+  waiting one. So squadrons ordered with Tyber Zann's frigate fly with it and strike when it
+  stops, instead of reaching the Mandalore station's laser cannons alone. **Project:** each
+  squadron that takes a group move flies to the point on its own (no FO-07 spread across the
+  group's squadrons); FoC's escort also ends when the escorted ship's own order is a hold, which
+  the remake reads as "a planned start is waiting" and keeps the escort; attack-moves are not
+  diverted (not verified).
 - **FM-08** (debug build: the locomotor's height correction; space-movement MV-11; fighter movement-facing correction) In space a
   craft changes height only by pitching. FoC's direct height correction (keeping clear of terrain
   and water, at most `Max_Lift` per frame) runs only in land mode. A squadron reaches its

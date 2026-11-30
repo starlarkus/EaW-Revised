@@ -775,6 +775,11 @@
    "documented": true
   },
   {
+   "tag": "SQGO",
+   "constant": "squadron_group_order_tag",
+   "documented": true
+  },
+  {
    "tag": "SQST",
    "constant": "squadron_state_tag",
    "documented": true
