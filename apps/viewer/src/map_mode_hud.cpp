@@ -1670,7 +1670,8 @@ void MapMode::State::sync_battle_hud() {
     const auto& end = live_session->battle_end();
     const auto lan = live_session->lan_view();
     const bool departure = live_session->multiplayer() && lan.phase == LanPhase::ended && lan.victory.has_value();
-    const bool results_shown = departure || (end && end->ended_frame);
+    // WBF-42: a campaign battle opens no results dialog of its own; the campaign shows the one summary on its return.
+    const bool results_shown = !options.borrowed_battle && (departure || (end && end->ended_frame));
     if (battle) {
         hud->set_special_weapon(battle->special_weapon_button(*live_session));
         hud->set_beacon(battle->beacon_enabled(*live_session), battle->beacon_targeting());
@@ -1807,7 +1808,7 @@ void MapMode::State::sync_battle_hud() {
         hud->set_results(results);
     }
     hud->set_battle(departure ? lan.victory : end ? std::optional<bool>(end->result == presentation::ui::BattleResult::victory) : std::nullopt,
-                    departure || (end && end->ended_frame));
+                    results_shown);
 }
 
 // #5355 (TP-MP06): who changed the shared battle speed, for five presentation seconds, and while the agreed rate is not

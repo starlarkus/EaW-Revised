@@ -121,6 +121,28 @@ void GalacticMode::State::release_battle_presentation() {
     if (audio) audio->ambient(); // WGP-24: return without changing player pause.
 }
 
+void GalacticMode::State::keep_battle_tally() {
+    battle_tally.reset();
+    const auto feed = feed_lifetime.lock();
+    const auto latest = feed ? feed->frame().latest : nullptr;
+    if (!latest) return;
+    const auto local_player = battle_view_player;
+    const auto players = latest->players();
+    const auto local = std::find_if(players.begin(), players.end(), [&](const auto& row) { return row.player_id == local_player; });
+    if (local == players.end()) return;
+    galactic_view::BattleTally tally;
+    tally.conflict = conflict; tally.local = local_player;
+    for (const auto& player : players)
+        if (!player.neutral && player.team_id != local->team_id) tally.enemies.push_back(player.player_id);
+    for (const auto& loss : latest->losses()) {
+        const auto type = battle_tactical_types.find(loss.type);
+        if (type == battle_tactical_types.end()) continue;
+        tally.record.insert(tally.record.end(), loss.count, galactic_view::CampaignRecordEntry{type->second, loss.owner});
+    }
+    battle_tally = std::move(tally);
+    ++battle_metadata_generation; // the summary is built again with the tally
+}
+
 void GalacticMode::State::sync_battle_viewport() {
     if (!host || (!loading && !tactical)) { battle_viewport = {}; return; }
     // Polled: the window's size_changed has no listener on the campaign path, and a load that blocks
@@ -419,6 +441,7 @@ bool GalacticMode::State::process_battle_transition(double delta) {
         return false;
     }
     if (conflict && frame.result && frame.result->conflict == conflict) {
+        keep_battle_tally();
         release_battle_presentation();
         if (!refresh_game()) return false;
         apply_camera();
@@ -607,6 +630,7 @@ bool GalacticMode::State::process_battle_transition(double delta) {
         const bool begin_barrier = map.loading_begin_barrier;
         map.borrowed_battle = prepared; map.borrowed_feed = feed;
         map.borrowed_player = view_player;
+        battle_view_player = view_player;
         map.borrowed_view_only = spectating; // #8182: watched only, no orders or order controls
         map.controller_seat = sim::SeatId{galaxy->local.seat};
         if (frame.latest) copy_colour_roster(map, *frame.latest);
@@ -936,6 +960,7 @@ bool GalacticMode::State::process_handoff(double delta) {
         map.borrowed_battle = prepared;
         map.borrowed_feed = feed;
         map.borrowed_player = battle_player;
+        battle_view_player = battle_player;
         map.controller_seat = sim::SeatId{galaxy->local.seat};
         if (handoff_frame.latest) copy_colour_roster(map, *handoff_frame.latest);
         for (const auto& identity : options.lan_players)

@@ -1672,6 +1672,9 @@ std::optional<int> GalacticMode::process(const double delta) {
                 const auto at = state.battle_space_pictures.find(player);
                 return at == state.battle_space_pictures.end() ? std::string{} : at->second[won ? 0 : 1];
             };
+            names.tally = [&state](const std::uint64_t conflict) -> const galactic_view::BattleTally* {
+                return state.battle_tally && state.battle_tally->conflict == conflict ? &*state.battle_tally : nullptr;
+            };
             auto dialog = galactic_view::live_battle_dialog_view(frame,
                 sim::SeatId{state.galaxy->local.seat}, state.galaxy->local.player, state.acknowledged_battle_summary,
                 names, frame.tactical_available, state.presented_conflict.get());

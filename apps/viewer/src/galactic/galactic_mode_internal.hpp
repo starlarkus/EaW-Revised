@@ -1303,6 +1303,9 @@ struct GalacticMode::State final {
     std::function<std::string(std::string_view)> battle_text;
     std::map<std::string, galactic_view::CampaignResultType> battle_result_types;
     std::map<sim::tactical::TypeId, std::string> battle_tactical_types;
+    std::optional<galactic_view::BattleTally> battle_tally; // the last played battle's own loss tally, for its summary
+    sim::tactical::PlayerId battle_view_player{}; // the battle player the running battle view follows
+    void keep_battle_tally(); // reads it from the battle's final snapshot before the battle view is released
     std::map<sim::galactic::PlayerId, std::array<std::string, 2>> battle_space_pictures;
     galactic_view::BattleSummaryAcknowledgements acknowledged_battle_summary{};
     galactic_view::LiveBattleSummaryPublication battle_summary_publication;
