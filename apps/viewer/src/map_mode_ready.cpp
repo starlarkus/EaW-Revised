@@ -480,6 +480,7 @@ bool MapMode::State::configure_ready_options(std::string& lighting_argument, std
         if (found == state.live_options.observer_names.end()) state.live_options.observer_names.push_back(identity);
     }
     state.live_options.observer_multiplayer = state.options.observer_multiplayer;
+    state.live_options.story_faction_names = state.options.story_faction_names;
     if (state.options.controller_seat.value != 0) state.live_options.controller_seat = state.options.controller_seat;
     if (!state.options.controller_names.empty()) state.live_options.controller_names = state.options.controller_names;
     state.live_options.colour_seats = state.options.colour_seats;

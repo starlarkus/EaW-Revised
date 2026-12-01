@@ -288,6 +288,7 @@ struct GalacticMode::State final {
     std::vector<NativeAiRow> native_ai_players;
     bool ai_activity{}; // Native AI installed on a fresh start: ai_activity counters are whole-game.
     bool native_ai_installed{}; // Confirmed prepared-owner startup fact, retained after transfer.
+    bool story_campaign{}; // The campaign entry is a story campaign (Is_Story_Campaign).
     // Validated WGEP-05 public display bases; no actual-income modifier state.
     std::map<galactic_view::ObjectId, double> basic_planet_income, destroyed_planet_income;
     galactic_view::PlayerId neutral_owner{galactic_view::synthetic_neutral_owner};

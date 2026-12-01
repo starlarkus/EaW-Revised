@@ -613,6 +613,7 @@ bool GalacticMode::State::process_battle_transition(double delta) {
         for (const auto& identity : options.lan_players)
             map.controller_names.emplace_back(identity.seat, identity.player);
         map.observer_multiplayer = options.lan_match != nullptr;
+        map.story_faction_names = story_campaign && !options.lan_match;
         // #5130: the player fallback remains faction-wide; mobile names use the
         // separate observer seat identities when controller policy is enabled.
         for (const auto& binding : frame.conflict->seats) {

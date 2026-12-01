@@ -10,6 +10,7 @@
 #include "eawr/data/ui/command_bar.hpp"
 #include "eawr/data/xml.hpp"
 #include "eawr/data/ui/text_database.hpp"
+#include "eawr/presentation/ui/faction_display.hpp"
 #include "eawr/presentation/ui/hud_shell.hpp"
 #include "eawr/presentation/ui/layout.hpp"
 #include "eawr/presentation/ui/pads.hpp"
@@ -145,8 +146,12 @@ void WorldUiView::prepare(const vfs::Vfs& filesystem, const data::Catalog& catal
     } else {
         unresolved_.push_back("hardpoint text: " + core::format_diagnostic(loaded.error()));
     }
+    std::optional<data::ui::TextLookup> lookup;
+    if (text_database) lookup.emplace(*text_database);
     for (auto& owner : owner_roster_) {
-        if (const auto* entry = text_database && !owner.text_key.empty() ? text_database->find(owner.text_key) : nullptr)
+        if (!owner.faction.empty())
+            owner.name = ui::faction_display_name(catalog, lookup ? &*lookup : nullptr, owner.faction);
+        else if (const auto* entry = text_database && !owner.text_key.empty() ? text_database->find(owner.text_key) : nullptr)
             owner.name = data::ui::to_utf8(entry->value);
     }
     std::string tooltip_face, tooltip_small_face;

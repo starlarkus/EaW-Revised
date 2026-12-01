@@ -148,6 +148,8 @@ bool GalacticMode::State::build_view() {
         auto tables = data::galactic::load_galactic_data(*filesystem, *catalog);
         if (!tables) { failure = core::format_diagnostic(tables.error()); return false; }
         const bool synthetic = options.campaign == galactic_view::synthetic_campaign;
+        if (const auto* rules = synthetic ? nullptr : tables.value().campaign(options.campaign))
+            story_campaign = rules->is_story_campaign.value_or(false);
         step.emplace("gc.build_view.art_and_scene");
         auto text = data::ui::load_language_text_database(*filesystem, "english");
         production_art = galactic_view::load_production_art(*catalog, text ? &text.value() : nullptr);

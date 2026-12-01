@@ -43,6 +43,7 @@ struct ObserverOwner final {
     Rgb colour{};
     std::string text_key{}; // Optional AI caption key; human names are always literal.
     sim::SeatId seat{}; // Observer identity; zero denotes the faction/player fallback.
+    std::string faction{}; // Optional faction whose caption names this owner (a solo story campaign's AI side).
     friend bool operator==(const ObserverOwner&, const ObserverOwner&) = default;
 };
 // Unique human identity; shared owners use the supplied faction label.

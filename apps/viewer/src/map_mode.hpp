@@ -172,6 +172,7 @@ public:
         std::vector<sim::galactic::TeamLead> colour_teams{};
         // #5130: names belong to the observer, outside deterministic battle content.
         std::vector<std::pair<sim::tactical::PlayerId, std::string>> observer_names;
+        bool story_faction_names{}; // a solo story campaign's battle: AI sides are named by their faction
         std::shared_ptr<const live_session::PreparedBattle> borrowed_battle;
         std::shared_ptr<platform::TacticalFeed> borrowed_feed;
         // #6276: borrowed cached text, valid until the next call; unchanged refreshes do no owner read or formatting.
