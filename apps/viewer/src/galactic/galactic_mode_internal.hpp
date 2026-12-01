@@ -769,6 +769,7 @@ struct GalacticMode::State final {
         std::vector<viewer::galactic::FleetStackEntry> contents;
         std::optional<sim::galactic::TypeId> best;
         galactic_view::ObjectId ground_planet{}; // GGS-01: aggregate key 3; never an orbit slot.
+        bool allied{}; // a ground control: the surface is held by the local player or an ally
     };
     std::map<std::pair<galactic_view::ObjectId, std::uint8_t>, FleetStackBadge> fleet_badges;
     // #4316: max health by type. Never cleared: production_names and production_art are assigned only while the view
@@ -878,7 +879,7 @@ struct GalacticMode::State final {
     void hide_fleet_reach_slots();
     // GFDH-01: the hovered map icon's additive authored rollover quad during a drag.
     godot::TextureRect* fleet_drag_highlight{};
-    std::size_t fleet_drag_highlight_index{std::numeric_limits<std::size_t>::max()};
+    std::string fleet_drag_highlight_texture; // the authored mouse-over texture the quad shows
     godot::Vector2 fleet_drag_pointer;
     void show_fleet_drag_highlight(godot::Vector2 point, galactic_view::ObjectId planet);
     std::set<galactic_view::ObjectId> mixed_fleet_planets;

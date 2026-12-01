@@ -699,7 +699,7 @@ void GalacticMode::State::rebuild_ground_badges() {
             if (const auto label = planet_label_records.find(planet.id); label != planet_label_records.end())
                 label->second.placed = false;
         }
-        badge.ground_planet = planet.id; badge.owner = icon->owner; badge.shown = true; badge.hidden = false;
+        badge.ground_planet = planet.id; badge.owner = icon->owner; badge.allied = icon->allied; badge.shown = true; badge.hidden = false;
         badge.texture = icon->texture; badge.contents = icon->contents;
         const auto hover = style->list(data::ui::Field::mouse_over_texture_name);
         badge.button->set_texture_hover(icon->contents_known && hover.size() > 1 ? command_texture(hover[1]) : Ref<Texture2D>{});
