@@ -1692,6 +1692,23 @@ core::Result<battle::BattleStart> space_entry_presentation_start(
     }
     auto names = skirmish::map_object_type_names(inputs.placements);
     for (const auto& type : inputs.tables->units) names.emplace(battle::type_id(type.id), type.id);
+    // The map's own objects the battle carries as units (a story battle keeps them, WST-120) start where their placement
+    // puts them. The setup does not save which record each came from, so a unit that is no conflict force and stands
+    // exactly where an unclaimed placement of its type puts its object is that object: the view then draws it live and
+    // the map no longer draws a second, static copy that would stay behind when the unit moves or dies.
+    std::vector<bool> claimed(inputs.placements.size());
+    const auto map_record = [&](const sim::tactical::UnitState& unit) -> std::optional<std::uint32_t> {
+        for (std::size_t index = 0; index < inputs.placements.size(); ++index) {
+            const auto& placement = inputs.placements[index];
+            if (claimed[index] || !placement.position || placement.type.empty() || battle::type_id(placement.type) != unit.type_id)
+                continue;
+            const auto at = battle::layer_position(*placement.position, placement.layer_z_adjust);
+            if (!at || at.value() != unit.position) continue;
+            claimed[index] = true;
+            return placement.record;
+        }
+        return std::nullopt;
+    };
     for (const auto& unit : record.tactical.units) {
         const auto name = names.find(unit.type_id);
         if (name == names.end()) return fail<battle::BattleStart>("unbound presentation actor type");
@@ -1701,6 +1718,8 @@ core::Result<battle::BattleStart> space_entry_presentation_start(
             [&](const auto& row) { return row.id == unit.entity_id; });
             visual.role = unit.entity_id == record.station ? battle::UnitRole::station
                 : force != record.forces.end() ? battle::UnitRole::fleet : battle::UnitRole::free_unit;
+            if (visual.role == battle::UnitRole::free_unit)
+                if (const auto placed = map_record(unit)) { visual.role = battle::UnitRole::map_object; visual.record = *placed; }
             if (const auto* type = inputs.tables->find(visual.type)) {
                 if (type->kind == units::UnitKind::squadron && !type->members.empty()) {
                     visual.craft = static_cast<std::uint32_t>(type->members.size());

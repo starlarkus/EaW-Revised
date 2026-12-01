@@ -16,7 +16,8 @@ namespace eawr::presentation::godot_backend {
 namespace tactical = sim::tactical;
 using namespace live_session_detail;
 
-bool BattleSourceState::prepare_native(const live_session::PreparedBattle& battle, std::string& failure) {
+bool BattleSourceState::prepare_native(const live_session::PreparedBattle& battle, const data::Catalog& catalog,
+    std::string& failure) {
     auto& placed_ships_ = draw_bindings_->placed_ships;
     const auto& setup = battle.replay.setup;
     if (units::content_identity(battle.tables) != setup.content_identity) {
@@ -52,6 +53,19 @@ bool BattleSourceState::prepare_native(const live_session::PreparedBattle& battl
             const auto owner = std::find_if(battle.start->players.begin(), battle.start->players.end(),
                 [&](const auto& player) { return player.player.player_id == unit.owner; });
             if (owner != battle.start->players.end() && owner->colour) ship.team_colour = owner->colour->rgb;
+            // A map object the battle carries as a unit belongs to the live snapshot, as in prepare_skirmish: the map's
+            // static copy of its record is not drawn as well.
+            const auto authored = std::find_if(battle.start->units.begin(), battle.start->units.end(),
+                [&](const battle::StartUnit& entry) { return entry.state.entity_id == unit.entity_id; });
+            if (authored != battle.start->units.end() && authored->role == battle::UnitRole::map_object) {
+                session_records_.push_back(authored->record);
+                ship.colour_record = authored->record;
+                // FW-24: map placements of any XML type without either fog behavior draw independently of sensor contact.
+                auto object = catalog.resolve(authored->type, data::Category::game_object);
+                if (!object) { failure = core::format_diagnostic(object.error()); return false; }
+                if (!live::map_prop_fog_bound(tag_text(object.value(), "Behavior"), tag_text(object.value(), "SpaceBehavior")))
+                    unfogged_map_props_.push_back(unit.entity_id);
+            }
         }
         ship_of_entity_.emplace(unit.entity_id, placed_ships_.size());
         owner_of_entity_.emplace(unit.entity_id, unit.owner);
@@ -81,7 +95,7 @@ bool BattleSourceState::bind_replay(const vfs::Vfs& filesystem, const data::Cata
             std::move(native.value().victory), std::move(native.value().economy),
             std::move(native.value().tables), std::move(native.value().start)};
         colorization_enabled_ = false;
-        return prepare_native(battle, failure);
+        return prepare_native(battle, catalog, failure);
     }
     if (!tables) tables = load_start_tables(filesystem, catalog, failure, {}, true);
     if (!tables) return false;
